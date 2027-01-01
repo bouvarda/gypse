@@ -13,12 +13,8 @@ pub fn sizeof_class_object(class_type: &str, program: &Program) -> i32 {
     cur_size
 }
 
-pub fn sizeof_class_object_field(field_type: &str) -> i32 {
-    match field_type {
-        "Bool" => 1,
-        "Int" => 4,
-        _ => 4, // non-primitive object reference have 4 bytes for the address
-    }
+pub fn sizeof_class_object_field(_field_type: &str) -> i32 {
+    4 // primitive types are 4-byte words, object references are 4-byte addresses
 }
 
 pub fn print_ast(program: &Program) {

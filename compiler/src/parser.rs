@@ -11,7 +11,7 @@ use crate::ast::Statement::{ExprStmt, VarDeclStmt};
 use crate::ast::{
     Block, Class, Expr, Field, Import, MatchCase, Method, MethodArg, Op, Program, Statement,
 };
-use crate::types::{ANY_TYPE, CTOR_NAME, STDLIB_IMPLICIT_IMPORTS, STDLIB_ROOT};
+use crate::types::{ANY_TYPE, STDLIB_IMPLICIT_IMPORTS, STDLIB_ROOT};
 use std::path::Path;
 use std::str::FromStr;
 use std::{fs, vec};
@@ -270,22 +270,59 @@ impl Parser {
     }
 
     pub fn read_expr(&mut self) -> Expr {
-        let mut primary = self.read_expr_primary();
+        self.read_binary_expr(0)
+    }
+
+    // precedence climbing: read only the operators that bind at least as tightly as min_precedence
+    fn read_binary_expr(&mut self, min_precedence: u8) -> Expr {
+        let mut left = self.read_unary_expr();
         loop {
-            let infix = self.read_expr_infix_op();
-            if infix.is_some() {
-                primary = match infix.unwrap() {
-                    BinaryOp(_, op, right_expr) => BinaryOp(Box::new(primary), op, right_expr),
-                    MethodCall(_, name, args) => MethodCall(Box::new(primary), name, args),
-                    VarAccess(_, var_name) => VarAccess(Box::new(primary), var_name),
-                    Match(_, cases) => Match(Box::new(primary), cases),
-                    _ => Null,
+            let (backup_pos, backup_line) = (self.pos, self.line);
+            let op = match self.read_operator() {
+                Some(op) if op.precedence() >= min_precedence => op,
+                _ => {
+                    self.pos = backup_pos;
+                    self.line = backup_line;
+                    return left;
                 }
+            };
+            let right = if op == Assign {
+                self.read_binary_expr(op.precedence()) // right-associative
             } else {
-                break;
+                self.read_binary_expr(op.precedence() + 1) // left-associative
+            };
+            left = BinaryOp(Box::new(left), op, Box::new(right));
+        }
+    }
+
+    fn read_unary_expr(&mut self) -> Expr {
+        if self.read_char('!') {
+            Not(Box::new(self.read_unary_expr()))
+        } else if self.read_char('-') {
+            Minus(Box::new(self.read_unary_expr()))
+        } else {
+            self.read_postfix_expr()
+        }
+    }
+
+    // method calls, attributes and pattern matching
+    fn read_postfix_expr(&mut self) -> Expr {
+        let mut expr = self.read_expr_primary();
+        loop {
+            if let Some(Match(_, cases)) = self.read_match() {
+                expr = Match(Box::new(expr), cases);
+            } else if self.read_char('.') {
+                let name = self.read_word().to_owned();
+                self.read_space();
+                expr = if self.pos < self.buf.len() && self.char_at(self.pos) == '(' {
+                    MethodCall(Box::new(expr), name, Box::new(self.read_call_args()))
+                } else {
+                    VarAccess(Box::new(expr), name)
+                };
+            } else {
+                return expr;
             }
         }
-        primary
     }
 
     fn read_expr_primary(&mut self) -> Expr {
@@ -308,14 +345,6 @@ impl Parser {
                 self.read_mandatory_char(')');
                 expr
             }
-        } else if c == '!' {
-            self.pos += 1;
-            let e = self.read_expr();
-            Not(Box::new(e))
-        } else if c == '-' {
-            self.pos += 1;
-            let e = self.read_expr();
-            Minus(Box::new(e))
         } else {
             let w = self.read_word().to_owned();
             let mut e = match w.as_str() {
@@ -393,13 +422,15 @@ impl Parser {
                 if i.is_some() {
                     if self.pos < self.buf.len() && self.char_at(self.pos) == '.' {
                         self.pos += 1;
-                        let j = self.read_integer();
-                        if j.is_none() {
+                        // keep the digits as text, leading zeros are significant
+                        let start = self.pos;
+                        while self.pos < self.buf.len() && self.char_at(self.pos).is_ascii_digit() {
+                            self.pos += 1;
+                        }
+                        if start == self.pos {
                             self.error("Cannot read float literal");
                         }
-                        let mut float_string = i.unwrap().to_string();
-                        float_string.push('.');
-                        float_string.push_str(j.unwrap().to_string().as_str());
+                        let float_string = format!("{}.{}", i.unwrap(), &self.buf[start..self.pos]);
                         e = Some(FloatLiteral(f32::from_str(float_string.as_str()).unwrap()));
                     } else {
                         e = Some(IntegerLiteral(i.unwrap()));
@@ -464,31 +495,6 @@ impl Parser {
         } else {
             self.pos = start;
             None
-        }
-    }
-
-    fn read_expr_infix_op(&mut self) -> Option<Expr> {
-        if let Some(op) = self.read_operator() {
-            let right = self.read_expr();
-            Some(BinaryOp(Box::new(Null), op, Box::new(right)))
-        } else {
-            if let Some(m) = self.read_match() {
-                Some(m)
-            } else {
-                if self.pos < self.buf.len() && self.char_at(self.pos) == '.' {
-                    self.pos += 1;
-                    let method_name = self.read_word().to_owned();
-                    self.read_space();
-                    if self.pos < self.buf.len() && self.char_at(self.pos) == '(' {
-                        let call_args = self.read_call_args();
-                        Some(MethodCall(Box::new(Null), method_name, Box::new(call_args)))
-                    } else {
-                        Some(VarAccess(Box::new(Null), method_name))
-                    }
-                } else {
-                    None
-                }
-            }
         }
     }
 
@@ -843,7 +849,7 @@ fn test_read_class() {
             methods: vec![Method {
                 is_virtual: false,
                 is_private: false,
-                name: CTOR_NAME.to_string(),
+                name: crate::types::CTOR_NAME.to_string(),
                 args: vec![MethodArg {
                     name: "_a".to_string(),
                     arg_type: "Int".to_string()
@@ -1072,25 +1078,25 @@ fn test_read_expr_infix() {
     assert_eq!(
         Parser::new_from_str("a + b + 1").read_expr(),
         BinaryOp(
-            Box::from(VarRef("a".to_string())),
-            Add,
             Box::from(BinaryOp(
-                Box::from(VarRef("b".to_string())),
+                Box::from(VarRef("a".to_string())),
                 Add,
-                Box::from(IntegerLiteral(1))
-            ))
+                Box::from(VarRef("b".to_string()))
+            )),
+            Add,
+            Box::from(IntegerLiteral(1))
         )
     );
     assert_eq!(
         Parser::new_from_str("a + b > 0").read_expr(),
         BinaryOp(
-            Box::from(VarRef("a".to_string())),
-            Add,
             Box::from(BinaryOp(
-                Box::from(VarRef("b".to_string())),
-                Gt,
-                Box::from(IntegerLiteral(0))
-            ))
+                Box::from(VarRef("a".to_string())),
+                Add,
+                Box::from(VarRef("b".to_string()))
+            )),
+            Gt,
+            Box::from(IntegerLiteral(0))
         )
     );
     assert_eq!(
@@ -1302,4 +1308,37 @@ fn test_read_imports() {
             }
         ]
     )
+}
+
+#[test]
+fn test_operator_precedence() {
+    // each expression must be parsed like its fully parenthesized version
+    for (expr, expected) in [
+        ("a - b - c", "(a - b) - c"),
+        ("a - b + c", "(a - b) + c"),
+        ("a * b + c", "(a * b) + c"),
+        ("a + b * c", "a + (b * c)"),
+        ("-a + b", "(-a) + b"),
+        ("a * -b.c", "a * (-(b.c))"),
+        ("!a && b", "(!a) && b"),
+        ("!a.b()", "!(a.b())"),
+        ("a * a + b * b < 4 && n < m", "(((a * a) + (b * b)) < 4) && (n < m)"),
+        ("a || b && c", "a || (b && c)"),
+        ("a & 1 == 0", "(a & 1) == 0"),
+        ("a | b ^ c & d << 1 + e", "a | (b ^ (c & (d << (1 + e))))"),
+        ("a = b = c + 1", "a = (b = (c + 1))"),
+    ] {
+        assert_eq!(
+            Parser::new_from_str(expr).read_expr(),
+            Parser::new_from_str(expected).read_expr(),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn test_read_float() {
+    for (text, value) in [("0.05", 0.05), ("3.1415", 3.1415), ("10.0", 10.0), ("1.005", 1.005)] {
+        assert_eq!(Parser::new_from_str(text).read_expr(), FloatLiteral(value));
+    }
 }

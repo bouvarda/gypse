@@ -188,18 +188,6 @@ impl Bytecode {
         });
     }
 
-    pub fn emit_first(&mut self, op_code: OpCode, descr: Option<&str>) {
-        let label = self.label_next.take();
-        self.text.insert(
-            0,
-            Instr {
-                op_code,
-                label,
-                descr: descr.map(|d| String::from(d)),
-            },
-        );
-    }
-
     pub fn flush_instr(&mut self) {
         if self.label_next.is_some() {
             self.emit(Nop, None); // write last label
@@ -230,7 +218,7 @@ impl Bytecode {
     fn expand_this_operand(&mut self, op: &Operand, scope: &mut Scope) -> Operand {
         match &op {
             ThisFieldOffset(offset) => {
-                let virtual_reg = scope.alloc_virtual_register_from(op);
+                let virtual_reg = scope.alloc_virtual_register();
                 self.emit(
                     Mov(RegisterValue(virtual_reg.clone()), MemoryAtRegister(SB)),
                     Some("load 'this' base address"),
@@ -247,7 +235,7 @@ impl Bytecode {
             MemoryAtRegister(_)
             | MemoryAtRegisterOffset(_, _)
             | Operand::MemoryAtRegisterOffsetScale(_, _, _, _) => {
-                let virtual_reg = scope.alloc_virtual_register_from(&op);
+                let virtual_reg = scope.alloc_virtual_register();
                 self.emit(
                     Mov(RegisterValue(virtual_reg.clone()), op.clone()),
                     Some("load temp value"),
@@ -258,72 +246,104 @@ impl Bytecode {
         }
     }
 
+    // expand both operands, only one of them can be a memory access
+    fn expand_dst_src(
+        &mut self,
+        dst: &Operand,
+        src: &Operand,
+        scope: &mut Scope,
+    ) -> (Operand, Operand) {
+        let mut src_exp = self.expand_this_operand(src, scope);
+        let dst_exp = self.expand_this_operand(dst, scope);
+        if src_exp.is_memory_access() && dst_exp.is_memory_access() {
+            src_exp = self.expand_read_operand(&src_exp, scope);
+        }
+        (dst_exp, src_exp)
+    }
+
     fn expand_instruction(&mut self, instr: &Instr, scope: &mut Scope) {
         if instr.label.is_some() {
             self.set_label_next(instr.label.clone().unwrap());
         }
+        let descr = instr.descr.as_deref();
         match &instr.op_code {
             Add(dst, src) => {
-                let mut src_exp = self.expand_this_operand(src, scope);
-                let dst_exp = self.expand_this_operand(dst, scope);
-                if src_exp.is_memory_access() && dst_exp.is_memory_access() {
-                    src_exp = self.expand_read_operand(&src_exp, scope);
-                }
-                self.emit(Add(dst_exp, src_exp), instr.descr.as_deref().clone());
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(Add(dst, src), descr);
             }
             Sub(dst, src) => {
-                let mut src_exp = self.expand_this_operand(src, scope);
-                let dst_exp = self.expand_this_operand(dst, scope);
-                if src_exp.is_memory_access() && dst_exp.is_memory_access() {
-                    src_exp = self.expand_read_operand(&src_exp, scope);
-                }
-                self.emit(Sub(dst_exp, src_exp), instr.descr.as_deref().clone());
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(Sub(dst, src), descr);
             }
             Mul(dst, src) => {
-                let mut src_exp = self.expand_this_operand(src, scope);
-                let dst_exp = self.expand_this_operand(dst, scope);
-                if src_exp.is_memory_access() && dst_exp.is_memory_access() {
-                    src_exp = self.expand_read_operand(&src_exp, scope);
-                }
-                self.emit(Mul(dst_exp, src_exp), instr.descr.as_deref().clone());
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(Mul(dst, src), descr);
             }
             Div(dst, src) => {
-                let mut src_exp = self.expand_this_operand(src, scope);
-                let dst_exp = self.expand_this_operand(dst, scope);
-                if src_exp.is_memory_access() && dst_exp.is_memory_access() {
-                    src_exp = self.expand_read_operand(&src_exp, scope);
-                }
-                self.emit(Div(dst_exp, src_exp), instr.descr.as_deref().clone());
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(Div(dst, src), descr);
             }
-            Not(op) => {
-                let op_exp = self.expand_this_operand(op, scope);
-                self.emit(Not(op_exp), instr.descr.as_deref().clone());
+            OpCode::FAdd(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::FAdd(dst, src), descr);
             }
-            Cmp(op1, op2) => {
-                let mut op1_exp = self.expand_this_operand(op1, scope);
-                let op2_exp = self.expand_this_operand(op2, scope);
-                if op1_exp.is_memory_access() && op2_exp.is_memory_access() {
-                    op1_exp = self.expand_read_operand(&op1_exp, scope);
-                }
-                self.emit(Cmp(op1_exp, op2_exp), instr.descr.as_deref().clone());
+            OpCode::FSub(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::FSub(dst, src), descr);
+            }
+            OpCode::FMul(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::FMul(dst, src), descr);
+            }
+            OpCode::FDiv(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::FDiv(dst, src), descr);
+            }
+            OpCode::And(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::And(dst, src), descr);
+            }
+            OpCode::Or(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::Or(dst, src), descr);
+            }
+            OpCode::Xor(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::Xor(dst, src), descr);
+            }
+            OpCode::Shl(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::Shl(dst, src), descr);
+            }
+            OpCode::Shr(dst, src) => {
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(OpCode::Shr(dst, src), descr);
             }
             Mov(dst, src) => {
-                let mut src_exp = self.expand_this_operand(src, scope);
-                let dst_exp = self.expand_this_operand(dst, scope);
-                if src_exp.is_memory_access() && dst_exp.is_memory_access() {
-                    src_exp = self.expand_read_operand(&src_exp, scope);
-                }
-                self.emit(Mov(dst_exp, src_exp), instr.descr.as_deref().clone());
+                let (dst, src) = self.expand_dst_src(dst, src, scope);
+                self.emit(Mov(dst, src), descr);
+            }
+            Cmp(op1, op2) => {
+                let (op2, op1) = self.expand_dst_src(op2, op1, scope);
+                self.emit(Cmp(op1, op2), descr);
+            }
+            OpCode::FCmp(op1, op2) => {
+                let (op2, op1) = self.expand_dst_src(op2, op1, scope);
+                self.emit(OpCode::FCmp(op1, op2), descr);
+            }
+            Not(op) => {
+                let op = self.expand_this_operand(op, scope);
+                self.emit(Not(op), descr);
             }
             Push(op) => {
-                let op_exp = self.expand_this_operand(op, scope);
-                self.emit(Push(op_exp), instr.descr.as_deref().clone());
+                let op = self.expand_this_operand(op, scope);
+                self.emit(Push(op), descr);
             }
             Pop(op) => {
-                let op_exp = self.expand_this_operand(op, scope);
-                self.emit(Pop(op_exp), instr.descr.as_deref().clone());
+                let op = self.expand_this_operand(op, scope);
+                self.emit(Pop(op), descr);
             }
-            _ => self.emit(instr.op_code.clone(), instr.descr.as_deref().clone()),
+            _ => self.emit(instr.op_code.clone(), descr),
         }
     }
 

@@ -10,13 +10,13 @@ use crate::bytecode::OpCode::{
 };
 use crate::bytecode::Operand::{
     BoolCondition, DataAddress, ImmediateFloatValue, ImmediateValue, MemoryAtRegister,
-    MemoryAtRegisterOffset, MemoryAtRegisterOffsetScale, RegisterValue, ThisFieldOffset,
+    MemoryAtRegisterOffset, RegisterValue, ThisFieldOffset,
 };
 use crate::bytecode::Register;
 use crate::bytecode::Register::{CR, SB, SP};
 use crate::bytecode::{Bytecode, DataValue, Label, Operand};
 use crate::inference::Inference;
-use crate::naive_allocator::NaiveAllocator;
+use crate::linear_scan_allocator::LinearScanAllocator;
 use crate::scope::Scope;
 use crate::types::{
     ANY_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, MAIN_CLASS, PRIMITIVE_TYPES, UNIT_TYPE, VTABLE_NAME,
@@ -57,10 +57,18 @@ impl CodeGen<'_> {
         // backup SB register
         bytecode.emit(Push(RegisterValue(SB)), Some("backup previous stack frame"));
 
+        let class = self.program.find_class(class_type);
+        let (_, method) = class
+            .lookup_method(method_name, self.program)
+            .expect(format!("Cannot find method {method_name}").as_str());
+
         // push args in reverse order
         let mut args_size: i32 = 0;
-        for arg_expr in args.iter().rev() {
-            let arg_location = self.gen_expr(arg_expr, false, bytecode, scope).unwrap();
+        for (idx, arg_expr) in args.iter().enumerate().rev() {
+            let arg_type = method.args.get(idx).map_or(ANY_TYPE, |a| &a.arg_type);
+            let arg_location = self
+                .gen_expr_as(arg_expr, arg_type, bytecode, scope)
+                .unwrap();
             bytecode.emit(Push(arg_location), Some("method argument"));
             args_size += 4;
         }
@@ -74,44 +82,29 @@ impl CodeGen<'_> {
             Some("new stack frame"),
         );
 
-        let class = self.program.find_class(class_type);
-        let (_, method) = class
-            .lookup_method(method_name, self.program)
-            .expect(format!("Cannot find method {method_name}").as_str());
-        if method.is_virtual {
-            // virtual method call
-            let virtual_index = 0; // TODO compute index
-            let vtable_index = 4 + virtual_index * 4;
-            let reg: Register = scope.alloc_virtual_register();
-            bytecode.emit(Mov(RegisterValue(CR), MemoryAtRegister(SB)), None);
-            bytecode.emit(
-                Mov(RegisterValue(reg.clone()), MemoryAtRegister(CR)),
-                Some("load vtable pointer"),
-            );
-            if is_super_call {
+        match self.find_virtual_index(class, method_name) {
+            Some(virtual_index) if !is_super_call => {
+                // virtual method call: [this] => vtable => method address
+                // only CR can be used here because SB already points to the new stack frame
+                let vtable_index = 4 + virtual_index as i16 * 4; // skip the parent pointer
                 bytecode.emit(
-                    Mov(RegisterValue(CR), MemoryAtRegister(reg.clone())),
-                    Some("load parent vtable pointer"),
+                    Mov(RegisterValue(CR), MemoryAtRegister(SB)),
+                    Some("load 'this' pointer"),
                 );
                 bytecode.emit(
-                    DynamicCall(MemoryAtRegisterOffsetScale(
-                        CR,
-                        vtable_index,
-                        Register::DS,
-                        1,
-                    )),
-                    Some("parent call virtual method"),
+                    Mov(RegisterValue(CR), MemoryAtRegister(CR)),
+                    Some("load vtable pointer"),
                 );
-            } else {
                 bytecode.emit(
-                    DynamicCall(MemoryAtRegisterOffset(reg, vtable_index)),
+                    DynamicCall(MemoryAtRegisterOffset(CR, vtable_index)),
                     Some("call virtual method"),
                 );
             }
-        } else {
-            // non virtual method call
-            let label = Scope::gen_class_label(&class_type, method_name);
-            bytecode.emit(Call(label), None);
+            _ => {
+                // the implementation is known at compile time
+                let label = Scope::gen_class_label(&class_type, method_name);
+                bytecode.emit(Call(label), None);
+            }
         }
 
         if args_size > 0 {
@@ -136,6 +129,75 @@ impl CodeGen<'_> {
         } else {
             None
         }
+    }
+
+    // convert an integer operand to float
+    fn gen_int_to_float(
+        &mut self,
+        location: Operand,
+        bytecode: &mut Bytecode,
+        scope: &mut Scope,
+    ) -> Operand {
+        match location {
+            ImmediateValue(i) => ImmediateFloatValue(f32::to_bits(i as f32)),
+            _ => {
+                let operand = RegisterValue(scope.alloc_virtual_register());
+                bytecode.emit(Mov(operand.clone(), location), None);
+                bytecode.emit(Cvti2f(operand.clone()), Some("convert to float"));
+                operand
+            }
+        }
+    }
+
+    // when one operand is a float and the other one an integer, convert the integer to float
+    fn gen_promote_operands(
+        &mut self,
+        (left_location, left_type): (Operand, &str),
+        (right_location, right_type): (Operand, &str),
+        bytecode: &mut Bytecode,
+        scope: &mut Scope,
+    ) -> (Operand, Operand) {
+        match (left_type, right_type) {
+            (INT_TYPE, FLOAT_TYPE) => (
+                self.gen_int_to_float(left_location, bytecode, scope),
+                right_location,
+            ),
+            (FLOAT_TYPE, INT_TYPE) => (
+                left_location,
+                self.gen_int_to_float(right_location, bytecode, scope),
+            ),
+            _ => (left_location, right_location),
+        }
+    }
+
+    // convert the value of an expression when an integer is used where a float is expected
+    fn gen_conversion(
+        &mut self,
+        location: Operand,
+        expr: &Expr,
+        expected_type: &str,
+        bytecode: &mut Bytecode,
+        scope: &mut Scope,
+    ) -> Operand {
+        if expected_type == FLOAT_TYPE
+            && !matches!(expr, Expr::Syscall(_)) // the result has already the declared type
+            && Inference::new(self.program, scope).infer_static_type(expr) == INT_TYPE
+        {
+            self.gen_int_to_float(location, bytecode, scope)
+        } else {
+            location
+        }
+    }
+
+    fn gen_expr_as(
+        &mut self,
+        expr: &Expr,
+        expected_type: &str,
+        bytecode: &mut Bytecode,
+        scope: &mut Scope,
+    ) -> Option<Operand> {
+        let location = self.gen_expr(expr, false, bytecode, scope)?;
+        Some(self.gen_conversion(location, expr, expected_type, bytecode, scope))
     }
 
     fn gen_local_var_decl(
@@ -176,7 +238,9 @@ impl CodeGen<'_> {
         for stmt in &block.stmts {
             match stmt {
                 Statement::VarDeclStmt(var_name, var_type, expr) => {
-                    let src_location = self.gen_expr(expr, false, bytecode, scope).unwrap();
+                    let src_location = self
+                        .gen_expr_as(expr, var_type, bytecode, scope)
+                        .unwrap();
                     let dst_location = self.gen_local_var_decl(var_name, var_type, bytecode, scope);
                     self.gen_var_assign(src_location, dst_location.clone(), bytecode);
                 }
@@ -367,6 +431,13 @@ impl CodeGen<'_> {
         let left_type = inference.infer_static_type(&left_expr);
         let right_type = inference.infer_static_type(&right_expr);
 
+        let (left_location, right_location) = self.gen_promote_operands(
+            (left_location, &left_type),
+            (right_location, &right_type),
+            bytecode,
+            scope,
+        );
+
         let op_code = match (left_type.as_str(), right_type.as_str()) {
             (INT_TYPE, INT_TYPE) => {
                 match operator {
@@ -377,52 +448,13 @@ impl CodeGen<'_> {
                     _ => panic!("Unsupported arithmetic integer operator {:?}", operator),
                 }
             }
-            (FLOAT_TYPE, FLOAT_TYPE) => match operator {
+            (FLOAT_TYPE, FLOAT_TYPE | INT_TYPE) | (INT_TYPE, FLOAT_TYPE) => match operator {
                 Op::Add => FAdd(RegisterValue(result_register.clone()), right_location),
                 Op::Sub => FSub(RegisterValue(result_register.clone()), right_location),
                 Op::Mul => FMul(RegisterValue(result_register.clone()), right_location),
                 Op::Div => FDiv(RegisterValue(result_register.clone()), right_location),
                 _ => panic!("Unsupported arithmetic float operator {:?}", operator),
             },
-            (FLOAT_TYPE, INT_TYPE) | (INT_TYPE, FLOAT_TYPE) => {
-                let integer_op = if left_type.as_str() == INT_TYPE {
-                    &left_location
-                } else {
-                    &right_location
-                };
-                match integer_op {
-                    ImmediateValue(i) => {
-                        let casted_operand = ImmediateFloatValue(f32::to_bits(*i as f32));
-                        match operator {
-                            Op::Add => FAdd(RegisterValue(result_register.clone()), casted_operand),
-                            Op::Sub => FSub(RegisterValue(result_register.clone()), casted_operand),
-                            Op::Mul => FMul(RegisterValue(result_register.clone()), casted_operand),
-                            Op::Div => FDiv(RegisterValue(result_register.clone()), casted_operand),
-                            _ => panic!("Unsupported arithmetic float operator {:?}", operator),
-                        }
-                    }
-                    _ => {
-                        let temp_operand = RegisterValue(scope.alloc_virtual_register());
-                        bytecode.emit(Mov(temp_operand.clone(), integer_op.clone()), None);
-                        bytecode.emit(Cvti2f(temp_operand.clone()), Some("convert to float"));
-                        match operator {
-                            Op::Add => {
-                                FAdd(RegisterValue(result_register.clone()), temp_operand.clone())
-                            }
-                            Op::Sub => {
-                                FSub(RegisterValue(result_register.clone()), temp_operand.clone())
-                            }
-                            Op::Mul => {
-                                FMul(RegisterValue(result_register.clone()), temp_operand.clone())
-                            }
-                            Op::Div => {
-                                FDiv(RegisterValue(result_register.clone()), temp_operand.clone())
-                            }
-                            _ => panic!("Unsupported arithmetic float operator {:?}", operator),
-                        }
-                    }
-                }
-            }
             _ => panic!(
                 "Incompatible types for arithmetic operator between {:?} and {:?}",
                 left_type, right_type
@@ -564,7 +596,10 @@ impl CodeGen<'_> {
             },
             Expr::BlockRef(block) => self.gen_block(block, bytecode, scope),
             Expr::BinaryOp(dst_expr, Op::Assign, src_expr) => {
-                let src_location = self.gen_expr(src_expr, false, bytecode, scope).unwrap();
+                let dst_type = Inference::new(self.program, scope).infer_static_type(dst_expr);
+                let src_location = self
+                    .gen_expr_as(src_expr, &dst_type, bytecode, scope)
+                    .unwrap();
                 let dst_location = self.gen_expr(dst_expr, false, bytecode, scope).unwrap();
                 self.gen_var_assign(src_location, dst_location.clone(), bytecode);
                 Some(dst_location)
@@ -614,7 +649,13 @@ impl CodeGen<'_> {
                     let left_type = inference.infer_static_type(&left_expr);
                     let right_type = inference.infer_static_type(&right_expr);
                     match (left_type.as_str(), right_type.as_str()) {
-                        (FLOAT_TYPE, FLOAT_TYPE) => {
+                        (FLOAT_TYPE, FLOAT_TYPE | INT_TYPE) | (INT_TYPE, FLOAT_TYPE) => {
+                            let (left_location, right_location) = self.gen_promote_operands(
+                                (left_location, &left_type),
+                                (right_location, &right_type),
+                                bytecode,
+                                scope,
+                            );
                             bytecode.emit(FCmp(left_location, right_location), None);
                         }
                         (_, _) => {
@@ -668,9 +709,21 @@ impl CodeGen<'_> {
             Expr::Not(e) | Expr::Minus(e) => {
                 let location = self.gen_expr(e, false, bytecode, scope).unwrap();
                 match expr {
-                    Expr::Not(_) => {
-                        bytecode.emit(Not(location.clone()), None);
-                        Some(location)
+                    Expr::Not(e) => {
+                        // work on a copy, the operand may be a variable
+                        let result = RegisterValue(scope.alloc_virtual_register());
+                        let inference = Inference::new(self.program, scope);
+                        let is_int = inference.infer_static_type(e.as_ref()) == INT_TYPE;
+                        bytecode.emit(Mov(result.clone(), location), None);
+                        if is_int {
+                            bytecode.emit(Not(result.clone()), Some("bitwise not"));
+                        } else {
+                            bytecode.emit(
+                                Xor(result.clone(), ImmediateValue(1)),
+                                Some("logical not"),
+                            );
+                        }
+                        Some(result)
                     }
                     Expr::Minus(e) => {
                         let result_reg = scope.alloc_virtual_register();
@@ -854,7 +907,8 @@ impl CodeGen<'_> {
                 Some("reserved for ip"),
             );
         }
-        let return_location = self.gen_expr(&method.body, false, &mut bytecode, scope);
+        let return_location =
+            self.gen_expr_as(&method.body, &method.return_type, &mut bytecode, scope);
         if is_entry_routine {
             // exit syscall the main entry routine, not a regular method return
             bytecode.emit(Syscall(0), None);
@@ -873,13 +927,9 @@ impl CodeGen<'_> {
         }
         bytecode.flush_instr();
         bytecode.expand(scope);
-        let start_spill_addr = scope.start_spill_addr();
         scope.pop_scope(false);
 
-        // allocate physical registers in the expanded bytecode, the spill location is at the end of the current stack frame
-        let mut allocator = NaiveAllocator::new(GP_REGISTER_COUNT, start_spill_addr);
-        allocator.allocate(bytecode)
-        // bytecode
+        LinearScanAllocator::new(GP_REGISTER_COUNT).allocate(bytecode)
     }
 
     fn gen_class(&mut self, class: &Class, bytecode: &mut Bytecode, scope: &mut Scope) {
@@ -934,7 +984,7 @@ impl CodeGen<'_> {
         );
 
         let mut vtable_indexes: Vec<(String, String)> = vec![];
-        self.rec_build_vtable_indexes(class, &mut vtable_indexes);
+        Self::rec_build_vtable_indexes(self.program, class, &mut vtable_indexes);
 
         // emit one text pointer (4 bytes) for each virtual method, in the class hierarchy declaration order, this will be used for polymorphic calls
         for (vclass, vmethod) in vtable_indexes {
@@ -943,15 +993,23 @@ impl CodeGen<'_> {
         }
     }
 
+    // index of a method in the vtable, None if it is not virtual.
+    // The index is the same for all the child classes.
+    fn find_virtual_index(&self, class: &Class, method_name: &str) -> Option<usize> {
+        let mut vtable_indexes: Vec<(String, String)> = vec![];
+        Self::rec_build_vtable_indexes(self.program, class, &mut vtable_indexes);
+        vtable_indexes.iter().position(|(_, m)| m == method_name)
+    }
+
     fn rec_build_vtable_indexes(
-        &mut self,
+        program: &Program,
         class: &Class,
         vtable_indexes: &mut Vec<(String, String)>,
     ) {
         match &class.extends {
             Some(parent_name) if parent_name != ANY_TYPE => {
-                let parent_class = self.program.find_class(parent_name);
-                self.rec_build_vtable_indexes(parent_class, vtable_indexes);
+                let parent_class = program.find_class(parent_name);
+                Self::rec_build_vtable_indexes(program, parent_class, vtable_indexes);
             }
             _ => {}
         }

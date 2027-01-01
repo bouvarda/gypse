@@ -19,9 +19,7 @@ struct ScopeFrame {
     vars: HashMap<String, ScopeVar>,
     next_stack_addr: i16,
     allocated_size: i16,
-    start_spill_addr: i16,
     virtual_register_counter: usize,
-    virtual_register_map: HashMap<Operand, usize>,
 }
 
 impl ScopeFrame {
@@ -42,7 +40,6 @@ impl ScopeFrame {
         let result = self.next_stack_addr;
         self.next_stack_addr -= size;
         self.allocated_size += size;
-        self.start_spill_addr -= size;
         result
     }
 
@@ -54,17 +51,6 @@ impl ScopeFrame {
         let id = self.virtual_register_counter;
         self.virtual_register_counter += 1;
         Virtual(id)
-    }
-
-    fn alloc_virtual_register_from(&mut self, target: &Operand) -> Register {
-        if self.virtual_register_map.contains_key(target) {
-            Virtual(self.virtual_register_map[target])
-        } else {
-            self.virtual_register_counter += 1;
-            self.virtual_register_map
-                .insert(target.clone(), self.virtual_register_counter);
-            Virtual(self.virtual_register_counter)
-        }
     }
 }
 
@@ -100,9 +86,7 @@ impl Scope {
                     vars: HashMap::new(),
                     next_stack_addr: parent_frame.next_stack_addr,
                     allocated_size: 0,
-                    start_spill_addr: parent_frame.next_stack_addr,
                     virtual_register_counter: parent_frame.virtual_register_counter,
-                    virtual_register_map: parent_frame.virtual_register_map.clone(),
                 }
             }
             None => {
@@ -112,9 +96,7 @@ impl Scope {
                     vars: HashMap::new(),
                     next_stack_addr,
                     allocated_size: 0,
-                    start_spill_addr: next_stack_addr,
                     virtual_register_counter: 1,
-                    virtual_register_map: HashMap::new(),
                 }
             }
         };
@@ -131,21 +113,12 @@ impl Scope {
         frame.alloc_virtual_register()
     }
 
-    pub fn alloc_virtual_register_from(&mut self, target: &Operand) -> Register {
-        let frame = self.current_frame().expect("Cannot get current frame");
-        frame.alloc_virtual_register_from(target)
-    }
-
     pub fn alloc_stack(&mut self, size: i16) -> i16 {
         self.current_frame().map(|f| f.alloc_stack(size)).unwrap()
     }
 
     pub fn allocated_size(&mut self) -> i16 {
         self.current_frame().map(|f| f.allocated_size()).unwrap()
-    }
-
-    pub fn start_spill_addr(&mut self) -> i16 {
-        self.current_frame().map(|f| f.start_spill_addr).unwrap()
     }
 
     pub fn gen_label(&mut self, name: &str) -> Label {
@@ -168,17 +141,14 @@ impl Scope {
 
     pub fn pop_scope(&mut self, preserve_virtual_counter: bool) {
         let mut counter: Option<usize> = None;
-        let mut start_spill_addr: Option<i16> = None;
         if preserve_virtual_counter && !self.frames.is_empty() {
             let frame = self.current_frame().unwrap();
             counter = Some(frame.virtual_register_counter);
-            start_spill_addr = Some(frame.start_spill_addr);
         }
         self.frames.pop().expect("Cannot pop empty scope");
         if counter.is_some() && !self.frames.is_empty() {
             let frame = self.current_frame().unwrap();
             frame.virtual_register_counter = counter.unwrap();
-            frame.start_spill_addr = start_spill_addr.unwrap();
         }
     }
 

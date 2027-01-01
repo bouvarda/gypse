@@ -283,6 +283,24 @@ pub enum Op {
 }
 
 impl Op {
+    /// The higher value binds the tighter. Unlike C, bitwise operators bind tighter than
+    /// comparisons: "a & 1 == 0" means "(a & 1) == 0"
+    pub fn precedence(&self) -> u8 {
+        match self {
+            Op::Assign => 0,
+            Op::Or => 1,
+            Op::And => 2,
+            Op::Eq | Op::Ne => 3,
+            Op::Lt | Op::Le | Op::Gt | Op::Ge => 4,
+            Op::BitwiseOr => 5,
+            Op::BitwiseXOr => 6,
+            Op::BitwiseAnd => 7,
+            Op::LeftShift | Op::RightShift => 8,
+            Op::Add | Op::Sub => 9,
+            Op::Mul | Op::Div => 10,
+        }
+    }
+
     pub fn is_arithmetic(&self) -> bool {
         *self == Op::Add || *self == Op::Sub || *self == Op::Mul || *self == Op::Div
     }

@@ -18,10 +18,9 @@ mod bytecode;
 mod codegen;
 mod executable;
 mod inference;
-mod naive_allocator;
+mod linear_scan_allocator;
 mod parser;
 mod scope;
-mod transformer;
 mod types;
 mod utils;
 
@@ -83,6 +82,6 @@ pub fn compile(
 
     // output executable assembly
     let mut executable = Executable::new(&bytecode);
-    executable.gen_executable(&entry_label, binary_path, true)?;
+    executable.gen_executable(&entry_label, binary_path, debug_mode)?;
     Ok(())
 }

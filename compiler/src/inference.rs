@@ -2,7 +2,8 @@
 //! Type inference helpers
 //!
 use crate::ast::Expr::{BinaryOp, MethodCall, Super, This, VarAccess, VarRef};
-use crate::ast::{Class, Expr, Program};
+use crate::ast::{Block, Class, Expr, MatchPattern, Program, Statement};
+use crate::bytecode::Operand;
 use crate::scope::Scope;
 use crate::types::{BOOL_TYPE, FLOAT_TYPE, INT_TYPE, NULL_TYPE, STRING_TYPE, UNIT_TYPE};
 
@@ -19,6 +20,23 @@ impl Inference<'_> {
     fn current_class(&self) -> &Class {
         let class_name = self.scope.current_class();
         self.program.find_class(class_name.as_str())
+    }
+
+    // the returned expression may refer to the local variables of the block
+    fn infer_block_type(&self, block: &Block, extra_var: Option<(&String, &String)>) -> String {
+        let mut scope = self.scope.clone();
+        let unknown_location = Operand::ImmediateValue(0);
+        scope.push_scope();
+        if let Some((name, var_type)) = extra_var {
+            scope.declare_var(name, var_type, unknown_location.clone());
+            scope.push_scope();
+        }
+        for stmt in &block.stmts {
+            if let Statement::VarDeclStmt(name, var_type, _) = stmt {
+                scope.declare_var(name, var_type, unknown_location.clone());
+            }
+        }
+        Inference::new(self.program, &scope).infer_static_type(&block.return_expr)
     }
 
     pub fn infer_static_type(&self, expr: &Expr) -> String {
@@ -38,7 +56,7 @@ impl Inference<'_> {
             Expr::StringLiteral(_) => String::from(STRING_TYPE),
             Expr::IntegerLiteral(_) => String::from(INT_TYPE),
             Expr::FloatLiteral(_) => String::from(FLOAT_TYPE),
-            Expr::Not(_) => String::from(BOOL_TYPE),
+            Expr::Not(e) => self.infer_static_type(e), // logical on Bool, bitwise on Int
             Expr::Minus(e) => {
                 let t = self.infer_static_type(e);
                 if t == FLOAT_TYPE {
@@ -50,7 +68,7 @@ impl Inference<'_> {
             Expr::If(_, _) => String::from(UNIT_TYPE),
             Expr::IfElse(_, then, _) => self.infer_static_type(then),
             Expr::While(_, _) => String::from(UNIT_TYPE),
-            Expr::BlockRef(block) => self.infer_static_type(&block.return_expr),
+            Expr::BlockRef(block) => self.infer_block_type(block, None),
             BinaryOp(left, op, right) => {
                 if op.is_arithmetic() {
                     let left_type = self.infer_static_type(left);
@@ -75,7 +93,12 @@ impl Inference<'_> {
                 method.return_type.clone()
             }
             Expr::Match(_, cases) => {
-                self.infer_static_type(&cases.first().unwrap().block.return_expr)
+                let case = cases.first().unwrap();
+                let pattern_var = match &case.pattern {
+                    MatchPattern::TypePattern(name, class_type) => Some((name, class_type)),
+                    MatchPattern::NullPattern => None,
+                };
+                self.infer_block_type(&case.block, pattern_var)
             }
             Expr::Syscall(_) => String::from(INT_TYPE),
         }
