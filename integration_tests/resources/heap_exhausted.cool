@@ -1,0 +1,9 @@
+import std.collection.Array;
+
+class Main() {
+    {
+        out_string("before");
+        new Array(2000000000);
+        out_string("unreachable");
+    };
+}

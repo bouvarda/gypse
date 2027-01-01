@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter};
 use std::fs::File;
 use std::io::Write;
 use crate::memory::PhysicalMemory;
@@ -5,10 +6,20 @@ use crate::process::Process;
 
 #[derive(Debug)]
 pub enum Interruption {
-    ProcessFault,
+    ProcessFault(String), // error of the program
     ProcessTermination,
     GraphicsInit(u32, u32, u32),
-    KernelPanic,
+    KernelPanic(String), // invalid bytecode
+}
+
+impl Display for Interruption {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Interruption::ProcessFault(message) => write!(f, "{message}"),
+            Interruption::KernelPanic(message) => write!(f, "{message}"),
+            _ => write!(f, "{self:?}"),
+        }
+    }
 }
 
 pub fn print_stack(process: &mut Process, memory: &mut PhysicalMemory, stack_pointer: u32, stack_base_pointer: u32) {

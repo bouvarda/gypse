@@ -157,10 +157,19 @@ pub struct DataItem {
     pub value: DataValue,
 }
 
+/// Method of the program, used to display the call stack of a runtime error
+#[derive(PartialEq, Debug, Clone)]
+pub struct MethodSymbol {
+    pub label: Label,
+    pub name: String,
+    pub args_count: usize, // without 'this'
+}
+
 #[derive(PartialEq, Debug, Clone)]
 pub struct Bytecode {
     pub text: Vec<Instr>,
     pub data: Vec<DataItem>,
+    pub methods: Vec<MethodSymbol>, // in the same order as in the text
 
     label_next: Option<Label>,
 }
@@ -170,6 +179,7 @@ impl Bytecode {
         Bytecode {
             text: vec![],
             data: vec![],
+            methods: vec![],
             label_next: None,
         }
     }

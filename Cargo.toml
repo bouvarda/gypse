@@ -1,1 +1,5 @@
-workspace = { members = [ "common", "compiler", "integration_tests","virtualmachine"] }
+[workspace]
+resolver = "2"
+members = ["cli", "common", "compiler", "integration_tests", "virtualmachine"]
+# "cargo run" runs the samples, use "-p gypse" for the command line
+default-members = ["integration_tests"]

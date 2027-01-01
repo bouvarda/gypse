@@ -102,9 +102,29 @@ pub fn syscall_number(syscall_name: &str) -> u8 {
 }
 
 /*
-  Executable flags
+  Executable file format
 */
+pub const EXEC_MAGIC: [u8; 4] = *b"COOL";
+pub const EXEC_VERSION: u8 = 3; // to increment when the format changes
 pub const EXEC_DEBUG_FLAG: u8 = 1;
+
+#[repr(C)]
+pub struct ExecutableHeader {
+    pub magic: [u8; 4],
+    pub version: u8,
+    pub flags: u8,
+    pub entry: u32,
+    pub data_header: SectionHeader,
+    pub text_header: SectionHeader,
+    pub debug_header: SectionHeader,
+    pub symbols_header: SectionHeader,
+}
+
+#[repr(C)]
+pub struct SectionHeader {
+    pub offset: u32,
+    pub size: u32,
+}
 
 pub const WORD_SIZE: u16 = 4; // every value is a 4-byte word
 pub const OBJECT_HEADER_SIZE: u16 = WORD_SIZE; // vtable pointer

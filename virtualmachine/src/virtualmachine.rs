@@ -1,13 +1,12 @@
-use std::fs;
 use std::io::{BufRead, Write};
-use std::path::Path;
-use log::{error, info};
+use log::info;
 
 use std::sync::{Arc, Mutex};
 use crate::cpu::CPU;
 use crate::graphics_thread::{FrameBuffer, GraphicsThread};
 use crate::memory::PhysicalMemory;
 use crate::process::Process;
+use crate::runtime_error::RuntimeError;
 use crate::utils::Interruption;
 
 /// Pixels of a canvas, row by row, in 0x00RRGGBB format
@@ -40,24 +39,13 @@ impl VirtualMachine {
         }
     }
 
-    pub fn load_process(&mut self, file_path: &Path, stdin: Box<dyn BufRead>, stdout: Box<dyn Write>) -> Result<(), Interruption> {
-        let buffer = fs::read(file_path)
-            .map_err(|e| {
-                error!("Cannot open process {}: {}", file_path.to_str().unwrap(), e);
-                Interruption::KernelPanic
-            })?;
-        info!("Load executable file {:?}", file_path.as_os_str());
-
-        let mut process = Process::new(file_path.file_name().unwrap().to_str().unwrap(), stdin, stdout, self.flags);
-        
-        // Lock memory for process loading
-        if let Ok(mut memory) = self.memory.lock() {
-            process.load_from_binary(buffer, &mut memory)?;
-            self.processes.push(process);
-            Ok(())
-        } else {
-            Err(Interruption::KernelPanic)
-        }
+    pub fn load_process(&mut self, binary: Vec<u8>, stdin: Box<dyn BufRead>, stdout: Box<dyn Write>) -> Result<(), RuntimeError> {
+        let mut process = Process::new(stdin, stdout, self.flags);
+        let mut memory = self.memory.lock().unwrap();
+        process.load_from_binary(binary, &mut memory)
+            .map_err(|e| RuntimeError { message: e.to_string(), call_stack: vec![] })?;
+        self.processes.push(process);
+        Ok(())
     }
 
     /// Current content of the canvas, if the program created one
@@ -69,7 +57,8 @@ impl VirtualMachine {
         })
     }
 
-    pub fn run(&mut self) {
+    /// Run all the processes, until their end or the first error
+    pub fn run(&mut self) -> Result<(), RuntimeError> {
         loop {
             let mut can_stop = true;
             for process in &mut self.processes {
@@ -87,7 +76,12 @@ impl VirtualMachine {
                                 self.frame_buffer = Some(frame_buffer);
                                 process.set_running(); // resume interruption
                             },
-                            Err(_) => panic!("Virtual machine panicked")
+                            Err(error) => {
+                                // do not wait for the window to be closed, to report the error immediately
+                                let _ = process.stdout.flush();
+                                let call_stack = self.cpu.call_stack(process, &mut memory);
+                                return Err(RuntimeError { message: error.to_string(), call_stack });
+                            }
                         }
                     }
                     // Brief yield to allow graphics thread to run
@@ -102,6 +96,10 @@ impl VirtualMachine {
         if let Some(graphics) = self.graphics.take() {
             graphics.shutdown();
         }
+        for process in &mut self.processes {
+            let _ = process.stdout.flush();
+        }
         info!("Stop virtual machine, it has run {} cycles", self.cpu.cycle_count);
+        Ok(())
     }
 }

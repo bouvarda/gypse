@@ -6,8 +6,7 @@ use crate::ast::Op::Assign;
 use crate::ast::Statement::ExprStmt;
 use crate::diagnostics::Pos;
 use crate::types::{
-    ANY_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, NULL_TYPE, PRIMITIVE_TYPES, SOURCE_FILE_EXTENSION,
-    UNIT_TYPE, UNKNOWN_TYPE,
+    ANY_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, NULL_TYPE, PRIMITIVE_TYPES, UNIT_TYPE, UNKNOWN_TYPE,
 };
 use common::{OBJECT_HEADER_SIZE, WORD_SIZE};
 
@@ -60,24 +59,6 @@ impl Program {
 pub struct Import {
     pub parts: Vec<String>,
     pub pos: Pos,
-}
-
-impl Import {
-    pub fn new(init: &str) -> Import {
-        if init.ends_with(SOURCE_FILE_EXTENSION) {
-            Import {
-                parts: vec![String::from(
-                    init.strip_suffix(SOURCE_FILE_EXTENSION).unwrap(),
-                )],
-                pos: Pos::default(),
-            }
-        } else {
-            Import {
-                parts: vec![String::from(init)],
-                pos: Pos::default(),
-            }
-        }
-    }
 }
 
 #[derive(PartialEq, Debug, Clone)]

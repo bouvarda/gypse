@@ -13,7 +13,7 @@ use crate::bytecode::Operand::{
     MemoryAtRegisterOffset, RegisterValue, ThisFieldOffset,
 };
 use crate::bytecode::Register::{CR, SB, SP};
-use crate::bytecode::{Bytecode, DataValue, Label, Operand};
+use crate::bytecode::{Bytecode, DataValue, Label, MethodSymbol, Operand};
 use crate::inference::Inference;
 use crate::linear_scan_allocator::LinearScanAllocator;
 use crate::scope::Scope;
@@ -941,6 +941,15 @@ impl CodeGen<'_> {
         };
         // generate class methods
         for method in &class.methods {
+            bytecode.methods.push(MethodSymbol {
+                label: Scope::gen_class_label(&class.class_type, &method.name),
+                name: if method.name == CTOR_NAME {
+                    format!("{} constructor", class.class_type)
+                } else {
+                    format!("{}.{}", class.class_type, method.name)
+                },
+                args_count: method.args.len(),
+            });
             bytecode.append(self.gen_method(
                 super_class_name.as_str(),
                 &class.class_type,

@@ -1,5 +1,4 @@
 use common::{CR_REGISTER_ID, DATA_SEGMENT_TYPE, DS_REGISTER_ID, GP_REGISTER_COUNT, SB_REGISTER_ID, SP_REGISTER_ID, TEXT_SEGMENT_TYPE};
-use log::error;
 use crate::FLAG_ENABLE_TRACE;
 use crate::debugger::DebuggerAction;
 use crate::memory::PhysicalMemory;
@@ -62,7 +61,7 @@ impl CPU {
                             instr_count += 1;
                             self.cycle_count += 1;
                         }
-                        Err(Interruption::ProcessFault) | Err(Interruption::ProcessTermination) => {
+                        Err(Interruption::ProcessTermination) => {
                             process.stop();
                             break;
                         }
@@ -70,7 +69,10 @@ impl CPU {
                             process.suspend();
                             return result;
                         },
-                        Err(Interruption::KernelPanic) => return Err(Interruption::KernelPanic)
+                        Err(Interruption::ProcessFault(_) | Interruption::KernelPanic(_)) => {
+                            process.stop();
+                            return result;
+                        }
                     }
                 }
                 DebuggerAction::PrintRegisters => {
@@ -94,6 +96,28 @@ impl CPU {
             process.suspend();
         }
         Ok(())
+    }
+
+    /// Names of the methods being executed, the most recent call first
+    pub fn call_stack(&self, process: &mut Process, memory: &mut PhysicalMemory) -> Vec<String> {
+        let mut names = vec![];
+        let mut sb = self.regs.sb;
+        // IP is already after the current instruction, as a return address is after the call
+        let mut ip = self.regs.ip;
+        while let Some(method) = process.find_method(ip.wrapping_sub(1)).cloned() {
+            names.push(method.name);
+            if method.is_entry {
+                break;
+            }
+            ip = memory.read_u32(process, sb - 4);
+            // the SB of the caller was pushed before the arguments and 'this'
+            let caller_sb = memory.read_u32(process, sb + 4 * (method.args_count + 1));
+            if caller_sb <= sb {
+                break; // the stack is corrupted
+            }
+            sb = caller_sb;
+        }
+        names
     }
 
     fn decode_instruction(&mut self, process: &mut Process, memory: &mut PhysicalMemory) -> Result<(), Interruption> {
@@ -236,8 +260,7 @@ impl CPU {
                 self.regs.cr = value;
             }
             _ => {
-                error!("Unsupported op code {op_code} of size {instr_size} (%ip: {})", self.regs.ip);
-                return Err(Interruption::KernelPanic);
+                return Err(Interruption::KernelPanic(format!("unsupported op code {op_code} of size {instr_size} (%ip: {})", self.regs.ip)));
             }
         };
         Ok(())
@@ -248,10 +271,8 @@ impl CPU {
         let ip_backup = self.regs.ip;
         let dst_value = self.read_operand(4, false, false, process, memory); // TODO cannot be immediate
         self.regs.ip = ip_backup; // undo first read
-        let result = func(dst_value, src_value).ok_or_else(|| {
-            error!("Division by zero");
-            Interruption::ProcessFault
-        })?;
+        let result = func(dst_value, src_value)
+            .ok_or_else(|| Interruption::ProcessFault(String::from("division by zero")))?;
         self.write_operand(4, process, memory, result);
         self.compute_flags(result == 0, (result as i32) < 0);
         Ok(())

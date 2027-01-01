@@ -1,0 +1,9 @@
+class Main() {
+    def countdown(n: Int, unused: Bool): Int = {
+        var next: Int = n - 1;
+        100 / n + countdown(next, true)
+    };
+    {
+        out_int(countdown(99, false));
+    };
+}

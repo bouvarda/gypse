@@ -3,8 +3,9 @@
 //!
 //! Run a sample from the project root: cargo run --release -- [sample name]
 //!
-use std::env;
 use std::io::stdout;
+use std::process::exit;
+use std::{env, fs};
 
 fn main() {
     env::set_var("RUST_LOG", "INFO");
@@ -28,23 +29,19 @@ fn main() {
         .expect("Failed to create test_results directory");
         
     let binary_path = test_results_dir.join(&test_example);
-    let stdlib_path = current_dir
-        .join("compiler")
-        .join("stdlib");
 
-    if let Err(error) = compiler::compile(
-        src_path.as_path(),
-        stdlib_path.as_path(),
-        binary_path.as_path(),
-        false,
-    ) {
+    if let Err(error) = compiler::compile_to_file(&src_path, &binary_path, false) {
         eprintln!("{error}");
-        std::process::exit(1);
+        exit(1);
     }
 
     //let flags: u8 = virtualmachine::FLAG_ENABLE_DEBUGGER | virtualmachine::FLAG_ENABLE_TRACE;
     let flags: u8 = 0;
-    virtualmachine::run(binary_path.as_path(), Box::new(stdout()), flags);
+    let binary = fs::read(&binary_path).expect("Cannot read the compiled program");
+    if let Err(error) = virtualmachine::run(binary, Box::new(stdout()), flags) {
+        eprintln!("{error}");
+        exit(1);
+    }
 }
 
 #[cfg(test)]
@@ -155,17 +152,17 @@ mod tests {
 
     #[test]
     fn test_substring() {
-        compile_and_run("substring")
+        compile_and_fail("substring", "substring(5, 50) is out of bounds (length: 12)", &["String.substring", "Main constructor"])
     }
 
     #[test]
     fn test_out_of_bounds() {
-        compile_and_run("out_of_bounds")
+        compile_and_fail("out_of_bounds", "array index 2 is out of bounds (length: 2)", &["Array.put", "Main constructor"])
     }
 
     #[test]
     fn test_division_by_zero() {
-        compile_and_run("division_by_zero")
+        compile_and_fail("division_by_zero", "division by zero", &["Main constructor"])
     }
 
     #[test]
@@ -250,9 +247,52 @@ mod tests {
         fs::create_dir_all(dir).expect("Failed to create test_results directory");
         let src_path = dir.join(name).with_extension("cool");
         fs::write(&src_path, source).unwrap();
-        compiler::compile(&src_path, Path::new("../compiler/stdlib/"), &dir.join(name), false)
-            .expect_err("The compilation must fail")
+        compiler::compile(&src_path, false)
+            .err()
+            .expect("The compilation must fail")
             .diagnostics
+    }
+
+    #[test]
+    fn test_abort() {
+        compile_and_fail(
+            "abort",
+            "Index out of bounds",
+            &["Any.abort", "List.get", "Reader.read", "Reader.sum", "Reader constructor", "Main.start", "Main constructor"],
+        )
+    }
+
+    #[test]
+    fn test_heap_exhausted() {
+        compile_and_fail(
+            "heap_exhausted",
+            "heap exhausted, cannot allocate an array of length 2000000000",
+            &["Array.alloc", "Array constructor", "Main constructor"],
+        )
+    }
+
+    #[test]
+    fn test_call_stack_recursion() {
+        let error = run_sample("recursion_error", "").unwrap_err();
+        assert_eq!(error.message, "division by zero");
+        assert_eq!(error.call_stack.len(), 101);
+        assert_eq!(error.call_stack[0], "Main.countdown");
+        assert_eq!(error.call_stack[100], "Main constructor");
+    }
+
+    #[test]
+    fn test_invalid_binary() {
+        for binary in [vec![], vec![0; 100]] {
+            let error = virtualmachine::run_headless(binary, Box::new(std::io::empty()), Box::new(std::io::sink()), 0)
+                .err().unwrap();
+            assert_eq!(error.message, "this is not a Gypse program");
+        }
+
+        let mut binary = compiler::compile(Path::new("./resources/abort.cool"), false).unwrap().binary;
+        binary.pop();
+        let error = virtualmachine::run_headless(binary, Box::new(std::io::empty()), Box::new(std::io::sink()), 0)
+            .err().unwrap();
+        assert_eq!(error.message, "the program file is truncated");
     }
 
     #[test]
@@ -309,11 +349,10 @@ mod tests {
         let dir = Path::new("./test_results/headless");
         fs::create_dir_all(dir).expect("Failed to create test_results directory");
         let src_path = dir.join(test_name).with_extension("cool");
-        let binary_path = dir.join(test_name);
         fs::write(&src_path, source).unwrap();
-        compiler::compile(&src_path, Path::new("../compiler/stdlib/"), &binary_path, false)
-            .expect("Cannot compile");
-        virtualmachine::run_headless(&binary_path, Box::new(std::io::empty()), Box::new(std::io::stdout()), 0)
+        let program = compiler::compile(&src_path, false).expect("Cannot compile");
+        virtualmachine::run_headless(program.binary, Box::new(std::io::empty()), Box::new(std::io::stdout()), 0)
+            .expect("The program has failed")
             .expect("The program has no canvas")
     }
 
@@ -322,48 +361,39 @@ mod tests {
     }
 
     fn compile_and_run_with_input(test_name: &str, input: &'static str) {
-        let debug_ast = false;
-        let debug_trace = false;
+        run_sample(test_name, input).expect("The program has failed");
+    }
 
+    // the output before the error is also verified
+    fn compile_and_fail(test_name: &str, message: &str, call_stack: &[&str]) {
+        let error = run_sample(test_name, "").expect_err("The program must fail");
+        assert_eq!(error.message, message);
+        assert_eq!(error.call_stack, call_stack);
+    }
+
+    fn run_sample(test_name: &str, input: &'static str) -> Result<(), virtualmachine::RuntimeError> {
+        let debug_mode = false;
         let src_path = Path::new("./resources/").join(test_name)
             .with_extension("cool");
 
         // Create test_results directory if it doesn't exist
         let test_results_dir = Path::new("./test_results");
-        std::fs::create_dir_all(test_results_dir)
+        fs::create_dir_all(test_results_dir)
             .expect("Failed to create test_results directory");
 
         let binary_path = test_results_dir.join(test_name);
-        compiler::compile(
-            src_path.as_path(),
-            Path::new("../compiler/stdlib/"),
-            binary_path.as_path(),
-            debug_ast,
-        )
-        .expect("Cannot compile");
+        compiler::compile_to_file(&src_path, &binary_path, debug_mode).expect("Cannot compile");
+        let binary = fs::read(&binary_path).unwrap();
 
-        let mut stdout_path = Path::new("./test_results/").join(test_name);
-        stdout_path.set_extension("stdout.txt");
-        let stdout_file = File::create(stdout_path.as_path()).expect("Cannot create stdout file");
-
-        let mut flags: u8 = 0;
-        if debug_trace {
-            flags |= virtualmachine::FLAG_ENABLE_TRACE;
-        }
-        virtualmachine::run_headless(
-            binary_path.as_path(),
-            Box::new(input.as_bytes()),
-            Box::new(stdout_file),
-            flags,
-        );
+        let stdout_path = binary_path.with_extension("stdout.txt");
+        let stdout_file = File::create(&stdout_path).expect("Cannot create stdout file");
+        let result = virtualmachine::run_headless(binary, Box::new(input.as_bytes()), Box::new(stdout_file), 0);
 
         let actual_stdout = fs::read_to_string(stdout_path).expect("Cannot read actual stdout");
-        let mut expected = Path::new("./resources/").join(test_name);
-        expected.set_extension("expected.txt");
-        let mut expected_stdout =
-            fs::read_to_string(expected).expect("Cannot read expected stdout");
-        expected_stdout = expected_stdout.replace("\r\n", "\n");
-
+        let expected_stdout = fs::read_to_string(src_path.with_extension("expected.txt"))
+            .expect("Cannot read expected stdout")
+            .replace("\r\n", "\n");
         assert_eq!(actual_stdout, expected_stdout);
+        result.map(|_| ())
     }
 }

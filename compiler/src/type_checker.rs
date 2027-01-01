@@ -9,13 +9,13 @@
 //!
 use crate::ast::{Block, Class, Expr, MatchCase, MatchPattern, Method, Op, Program, Statement};
 use crate::diagnostics::{CompileError, Diagnostic, Location, Pos};
+use crate::stdlib::read_source;
 use crate::types::{
     ANY_TYPE, BOOL_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, MAIN_CLASS, NULL_TYPE, PRIMITIVE_TYPES,
     STRING_TYPE, UNIT_TYPE, UNKNOWN_TYPE,
 };
 use common::find_syscall;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 
 pub fn check_program(program: &Program) -> Result<(), CompileError> {
     let Some(first_class) = program.classes.first() else {
@@ -63,7 +63,7 @@ fn plural(count: usize, word: &str) -> String {
 
 impl<'a> TypeChecker<'a> {
     fn error(&mut self, pos: Pos, message: String) {
-        let source = fs::read_to_string(&self.class.file).unwrap_or_default();
+        let source = read_source(&self.class.file).unwrap_or_default();
         let diagnostic = Diagnostic {
             message,
             location: Some(Location::new(&self.class.file, &source, pos)),

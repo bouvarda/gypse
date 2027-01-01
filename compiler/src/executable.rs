@@ -3,36 +3,17 @@
 //!
 use crate::bytecode::{Bytecode, DataValue, Label, OpCode, Operand, Register};
 use common::{
-    DATA_SEGMENT_TYPE, EXEC_DEBUG_FLAG, OPCODE_ADD, OPCODE_AND, OPCODE_CALL, OPCODE_CMP,
-    OPCODE_CVTI2F, OPCODE_DIV, OPCODE_DYNAMIC_CALL, OPCODE_FADD, OPCODE_FCMP, OPCODE_FDIV,
-    OPCODE_FMUL, OPCODE_FSUB, OPCODE_JE, OPCODE_JG, OPCODE_JGE, OPCODE_JL, OPCODE_JLE, OPCODE_JMP,
-    OPCODE_JNE, OPCODE_MOV, OPCODE_MUL, OPCODE_NOP, OPCODE_NOT, OPCODE_OR, OPCODE_POP, OPCODE_PUSH,
-    OPCODE_RET, OPCODE_SETE, OPCODE_SETG, OPCODE_SETGE, OPCODE_SETL, OPCODE_SETLE, OPCODE_SETNE,
-    OPCODE_SHL, OPCODE_SHR, OPCODE_SUB, OPCODE_SYSCALL, OPCODE_XOR, TEXT_SEGMENT_TYPE,
+    ExecutableHeader, SectionHeader, DATA_SEGMENT_TYPE, EXEC_DEBUG_FLAG, EXEC_MAGIC, EXEC_VERSION,
+    OPCODE_ADD, OPCODE_AND, OPCODE_CALL, OPCODE_CMP, OPCODE_CVTI2F, OPCODE_DIV,
+    OPCODE_DYNAMIC_CALL, OPCODE_FADD, OPCODE_FCMP, OPCODE_FDIV, OPCODE_FMUL, OPCODE_FSUB,
+    OPCODE_JE, OPCODE_JG, OPCODE_JGE, OPCODE_JL, OPCODE_JLE, OPCODE_JMP, OPCODE_JNE, OPCODE_MOV,
+    OPCODE_MUL, OPCODE_NOP, OPCODE_NOT, OPCODE_OR, OPCODE_POP, OPCODE_PUSH, OPCODE_RET,
+    OPCODE_SETE, OPCODE_SETG, OPCODE_SETGE, OPCODE_SETL, OPCODE_SETLE, OPCODE_SETNE, OPCODE_SHL,
+    OPCODE_SHR, OPCODE_SUB, OPCODE_SYSCALL, OPCODE_XOR, TEXT_SEGMENT_TYPE,
 };
 use log::error;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Error, Write};
 use std::mem;
-use std::path::Path;
-
-#[repr(C)]
-struct ExecutableHeader {
-    magic: [u8; 4],
-    version: u8,
-    flags: u8,
-    entry: u32,
-    data_header: SectionHeader,
-    text_header: SectionHeader,
-    debug_header: SectionHeader,
-}
-
-#[repr(C)]
-struct SectionHeader {
-    offset: u32,
-    size: u32,
-}
 
 pub struct Executable<'a> {
     bytecode: &'a Bytecode,
@@ -49,13 +30,7 @@ impl Executable<'_> {
         }
     }
 
-    pub fn gen_executable(
-        &mut self,
-        entry_label: &str,
-        output_file: &Path,
-        include_debug_symbols: bool,
-    ) -> Result<(), Error> {
-        let mut file: File = File::create(output_file)?;
+    pub fn gen_executable(&mut self, entry_label: &str, include_debug_symbols: bool) -> Vec<u8> {
         let mut flags: u8 = 0;
 
         // compute the labels offsets
@@ -91,9 +66,16 @@ impl Executable<'_> {
             SectionHeader { offset: 0, size: 0 }
         };
 
+        // method names section, always present to display the runtime errors
+        let symbols_section = self.gen_section_symbols();
+        let symbols_header = SectionHeader {
+            offset: text_header.offset + text_header.size + debug_header.size,
+            size: symbols_section.len() as u32,
+        };
+
         let header = ExecutableHeader {
-            magic: [0x43, 0x4f, 0x4f, 0x4c], // COOL
-            version: 2,
+            magic: EXEC_MAGIC,
+            version: EXEC_VERSION,
             flags,
             entry: *self
                 .text_labels
@@ -102,17 +84,29 @@ impl Executable<'_> {
             data_header,
             text_header,
             debug_header,
+            symbols_header,
         };
 
         let header_bytes: &[u8] = unsafe { Executable::convert_bytes(&header) };
-        file.write(header_bytes)?;
-        file.write(data_section.as_ref())?;
-        file.write(text_section.as_ref())?;
-        if include_debug_symbols {
-            file.write(debug_symbols.as_ref())?;
-        }
+        [
+            header_bytes,
+            &data_section,
+            &text_section,
+            &debug_symbols,
+            &symbols_section,
+        ]
+        .concat()
+    }
 
-        Ok(())
+    // for each method: address (4 bytes), number of arguments (4 bytes), and name
+    fn gen_section_symbols(&mut self) -> Vec<u8> {
+        let mut buffer: Vec<u8> = vec![];
+        for method in &self.bytecode.methods {
+            self.write_u32(self.text_labels[&method.label], &mut buffer);
+            self.write_u32(method.args_count as u32, &mut buffer);
+            self.write_string(&method.name, &mut buffer);
+        }
+        buffer
     }
 
     fn write_u8(&self, byte: u8, buffer: &mut Vec<u8>) {

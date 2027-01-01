@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn test_memory_read_write() {
         let mut memory = PhysicalMemory::new();
-        let mut process = Process::new("test", Box::new(empty()), Box::new(stdout()), 0);
+        let mut process = Process::new(Box::new(empty()), Box::new(stdout()), 0);
 
         memory.write_u8(&mut process, 0xFF000001, 42);
         assert_eq!(memory.read_u8(&mut process, 0xFF000001), 42);
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn test_memory_read_string() {
         let mut memory = PhysicalMemory::new();
-        let mut process = Process::new("test", Box::new(empty()), Box::new(stdout()), 0);
+        let mut process = Process::new(Box::new(empty()), Box::new(stdout()), 0);
 
         let string = "test string";
         memory.write_string_bytes(&mut process, 0xFF0000AB, string.as_bytes());
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn test_memory_zerofill() {
         let mut memory = PhysicalMemory::new();
-        let mut process = Process::new("test", Box::new(empty()), Box::new(stdout()), 0);
+        let mut process = Process::new(Box::new(empty()), Box::new(stdout()), 0);
         memory.write_u32(&mut process, 0xFF000000, 123);
         memory.write_u32(&mut process, 0xFF000004, 456);
         memory.write_u32(&mut process, 0xFF000008, 789);
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn test_access_across_pages() {
         let mut memory = PhysicalMemory::new();
-        let mut process = Process::new("test", Box::new(empty()), Box::new(stdout()), 0);
+        let mut process = Process::new(Box::new(empty()), Box::new(stdout()), 0);
         for addr in 0x1FFA..0x2002 {
             memory.write_u32(&mut process, addr, 0x12345678);
             assert_eq!(memory.read_u32(&mut process, addr), 0x12345678);
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn test_read_physical_pages() {
         let mut memory = PhysicalMemory::new();
-        let mut process = Process::new("test", Box::new(empty()), Box::new(stdout()), 0);
+        let mut process = Process::new(Box::new(empty()), Box::new(stdout()), 0);
         // map the virtual pages in reverse order: they are not contiguous in physical memory
         for page in [3, 2, 1] {
             memory.write_u8(&mut process, page << 12, 0);

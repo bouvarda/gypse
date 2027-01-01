@@ -1,0 +1,31 @@
+import std.collection.List;
+
+// many arguments, local variables and registers, to verify the whole call stack
+class Reader(var list: List, var count: Int) {
+    var total: Int = sum(1, 2, 3);
+
+    def sum(a: Int, b: Int, c: Int): Int = {
+        var result: Int = a * b + c;
+        var i: Int = 0;
+        while (i < count) {
+            result = result * 2 + read(i);
+            i = i + 1;
+        };
+        result
+    };
+    virtual def read(index: Int): Int = {
+        var value: Int = list.get(index);
+        value
+    };
+}
+
+class Main() {
+    def start(list: List): Reader = new Reader(list, 2);
+    {
+        var list: List = new List();
+        list.push(1);
+        out_string("before");
+        out_int(1 + start(list).total);
+        out_string("unreachable");
+    };
+}

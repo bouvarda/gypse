@@ -2,14 +2,12 @@ use common::{OBJECT_HEADER_SIZE, SYSCALL_ABORT, SYSCALL_ARRAY_ALLOC, SYSCALL_ARR
 use crate::memory::PhysicalMemory;
 use crate::process::Process;
 use crate::utils::Interruption;
-use log::error;
 
 // Copy a string in a new block on the heap
 fn alloc_string(bytes: &[u8], process: &mut Process, memory: &mut PhysicalMemory) -> Result<u32, Interruption> {
     let size = (bytes.len() as u32 + 4) & !3; // with the string end, aligned on 4-byte words
     let Some(addr) = process.heap.malloc(size) else {
-        error!("Cannot allocate string on heap");
-        return Err(Interruption::ProcessFault);
+        return Err(Interruption::ProcessFault(String::from("heap exhausted, cannot allocate a string")));
     };
     memory.write_string_bytes(process, addr, bytes);
     Ok(addr)
@@ -31,8 +29,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
             match allocated_addr {
                 Some(addr) => Ok(addr),
                 None => {
-                    error!("Cannot allocate {requested_size} bytes on heap");
-                    Err(Interruption::ProcessFault)
+                    Err(Interruption::ProcessFault(format!("heap exhausted, cannot allocate {requested_size} bytes")))
                 }
             }
         }
@@ -42,45 +39,30 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
         //
         SYSCALL_IO_OUT_INT => { // wrapped syscall, single arg
             let i = memory.read_u32(process, wrapped_first_arg_addr) as i32;
-            write!(process.stdout, "{i}").map_err(|_| {
-                error!("Cannot print int");
-                Interruption::ProcessFault
-            })?;
+            write!(process.stdout, "{i}").map_err(|_| Interruption::ProcessFault(String::from("cannot print int")))?;
             Ok(4) // number of bytes written
         }
         SYSCALL_IO_OUT_FLOAT => { // wrapped syscall, 2 args
             let f = f32::from_bits(memory.read_u32(process, wrapped_first_arg_addr));
             let digits = memory.read_u32(process, wrapped_first_arg_addr + 4) as usize;
-            write!(process.stdout, "{:.1$}", f, digits).map_err(|_| {
-                error!("Cannot print float");
-                Interruption::ProcessFault
-            })?;
+            write!(process.stdout, "{:.1$}", f, digits).map_err(|_| Interruption::ProcessFault(String::from("cannot print float")))?;
             Ok(4) // number of bytes written
         }
         SYSCALL_IO_OUT_STRING => { // wrapped syscall, single arg
             let addr = memory.read_u32(process, wrapped_first_arg_addr);
             let string = memory.read_string(process, addr);
-            write!(process.stdout, "{}", string).map_err(|_| {
-                error!("Cannot print string");
-                Interruption::ProcessFault
-            })?;
+            write!(process.stdout, "{}", string).map_err(|_| Interruption::ProcessFault(String::from("cannot print string")))?;
             Ok(string.len() as u32) // number of bytes written
         }
         SYSCALL_IO_OUT_NL => { // wrapped syscall, no args
-            write!(process.stdout, "\n").map_err(|_| {
-                error!("Cannot print newline");
-                Interruption::ProcessFault
-            })?;
+            write!(process.stdout, "\n").map_err(|_| Interruption::ProcessFault(String::from("cannot print newline")))?;
             Ok(1) // number of bytes written
         }
         SYSCALL_IO_IN_STRING => { // wrapped syscall, no args
             // show a pending prompt before waiting for the input
             let _ = process.stdout.flush();
             let mut line: Vec<u8> = vec![];
-            process.stdin.read_until(b'\n', &mut line).map_err(|_| {
-                error!("Cannot read input");
-                Interruption::ProcessFault
-            })?;
+            process.stdin.read_until(b'\n', &mut line).map_err(|_| Interruption::ProcessFault(String::from("cannot read input")))?;
             // the end of line is not part of the result, which is empty at the end of the input
             while matches!(line.last(), Some(b'\n' | b'\r')) {
                 line.pop();
@@ -90,11 +72,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
         SYSCALL_ABORT => {
             let addr = memory.read_u32(process, wrapped_first_arg_addr);
             let message = memory.read_string(process, addr);
-            write!(process.stdout, "{}", message).map_err(|_| {
-                error!("Cannot print abort message");
-                Interruption::ProcessFault
-            })?;
-            Err(Interruption::ProcessTermination)
+            Err(Interruption::ProcessFault(message))
         }
         SYSCALL_BREAKPOINT => {
             process.debugger.set_breakpoint();
@@ -106,16 +84,16 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
         //
         SYSCALL_ARRAY_ALLOC => {  // wrapped syscall, single arg
             let array_length = memory.read_u32(process, wrapped_first_arg_addr);
-            let allocated_addr = process.heap.malloc(array_length * 4);
+            if (array_length as i32) < 0 {
+                return Err(Interruption::ProcessFault(format!("invalid array length: {}", array_length as i32)));
+            }
+            let allocated_addr = array_length.checked_mul(4).and_then(|size| process.heap.malloc(size));
             match allocated_addr {
                 Some(addr) => {
                     memory.zerofill_u32(process, addr, array_length);
                     Ok(addr)
                 },
-                None => {
-                    error!("Cannot allocate array of size {array_length} on heap");
-                    Err(Interruption::ProcessFault)
-                } 
+                None => Err(Interruption::ProcessFault(format!("heap exhausted, cannot allocate an array of length {array_length}")))
             }
         }
         x if x == SYSCALL_ARRAY_GET || x == SYSCALL_ARRAY_PUT  => {  // wrapped syscall with this
@@ -124,8 +102,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
             let array_len = memory.read_u32(process, this_addr + OBJECT_HEADER_SIZE as u32);
 
             if index >= array_len { // unsigned: a negative index is also out of bounds
-                error!("Array access out of bounds: {index}");
-                return Err(Interruption::ProcessFault);
+                return Err(Interruption::ProcessFault(format!("array index {} is out of bounds (length: {array_len})", index as i32)));
             }
             let array_buf_addr = memory.read_u32(process, this_addr + OBJECT_HEADER_SIZE as u32 + 4);
             let element_addr = array_buf_addr + index * 4;
@@ -154,8 +131,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
             let start = memory.read_u32(process, wrapped_first_arg_addr) as usize;
             let end = memory.read_u32(process, wrapped_first_arg_addr + 4) as usize;
             let Some(substring) = bytes.get(start..end) else {
-                error!("Substring out of bounds: {start}..{end}");
-                return Err(Interruption::ProcessFault);
+                return Err(Interruption::ProcessFault(format!("substring({}, {}) is out of bounds (length: {})", start as i32, end as i32, bytes.len())));
             };
             alloc_string(substring, process, memory)
         }
@@ -181,8 +157,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
         }
 
         _ => {
-            error!("Unsupported syscall {syscall_num}");
-            Err(Interruption::KernelPanic)
+            Err(Interruption::KernelPanic(format!("unsupported syscall {syscall_num}")))
         }
     }
 }

@@ -7,19 +7,21 @@ Gypse is a compiler and a virtual machine for a toy language inspired from COOL,
 Run everything from the project root:
 
 ```bash
-cargo build
+cargo build --workspace               # "cargo build" alone skips the command line
 cargo test --workspace                # all the tests, no window is opened
 cargo test -p compiler                # a single crate
 cargo test -p integration_tests qsort # a single sample
 cargo run --release                   # mandelbrot, opens a window until it is closed
 cargo run --release -- draw_simple    # any other sample of integration_tests/resources
+cargo run --release -p gypse -- run path/to/file.cool   # command line, see its usage with "help"
 ```
 
 Use `--release` for the graphics samples, they are slow otherwise.
 
 ## Project structure
 
-- `compiler/`: `.cool` source to binary, entry point `compiler::compile`
+- `cli/`: the `gypse` command (`run`, `build`), its tests run the real executable
+- `compiler/`: `.cool` source to binary, entry points `compile` (in memory) and `compile_to_file`
   - `parser.rs`, `ast.rs`: source to AST, operator precedence is in `Op::precedence`
   - `type_checker.rs`: semantic check of the whole program, the code generation relies on it
   - `diagnostics.rs`: compilation errors and their location
@@ -27,14 +29,15 @@ Use `--release` for the graphics samples, they are slow otherwise.
   - `codegen.rs`, `bytecode.rs`, `scope.rs`: AST to bytecode, with unlimited virtual registers
   - `linear_scan_allocator.rs`: virtual to physical registers, stack frame layout
   - `executable.rs`: binary encoding
-  - `stdlib/`: standard library, written in COOL
+  - `stdlib/`: standard library, written in COOL, embedded in the compiler by `stdlib.rs` which also finds the imported files
 - `virtualmachine/`: runs the binary, entry points `run` and `run_headless`
   - `cpu.rs`: instruction decoding and execution
   - `memory.rs`, `paging.rs`, `heap.rs`: virtual memory and allocation
+  - `runtime_error.rs`: error returned when a program fails, with its call stack
   - `syscall.rs`: IO, arrays, strings, canvas
   - `graphics_thread.rs`: window showing the canvas
   - `debugger.rs`: step-by-step debugger
-- `common/`: opcodes, register codes and syscall numbers shared by both sides
+- `common/`: executable header, opcodes, register codes and syscall numbers shared by both sides
 - `integration_tests/`: sample programs, their expected output, and the runner
 
 ## Rules to keep in mind
@@ -45,9 +48,11 @@ Use `--release` for the graphics samples, they are slow otherwise.
 - **Stack frame**: its size is fixed and reserved at the beginning of the method. Each local variable has its own slot for the whole method, emitted from `SB - 8`, then shifted down by the allocator to make room for the saved and spilled registers.
 - **Object layout**: always use `Class::all_fields`, which puts the inherited fields first. A child class must have the fields of its parent at the same place.
 - **Compilation errors**: report an incorrect program with a diagnostic in `type_checker.rs`, never with a panic. In the code generation, a panic is a bug of the compiler. A new type rule must be the same in `type_checker.rs` and `inference.rs`.
+- **Runtime errors**: return `Interruption::ProcessFault` with a message, never panic in the VM because of an incorrect program. `CPU::call_stack` depends on the layout of the stack frames.
+- **Executable format**: increment `EXEC_VERSION` in `common` when it changes.
 - **Values**: every value is a 4-byte word, `Bool` included. Int operands must be converted explicitly when a Float is expected.
 - **Physical memory**: contiguous virtual pages are not always contiguous in physical memory.
-- **Imports**: the file name is derived from the import (`std.graphics.RGB`), but stdlib files are lowercase, so it relies on a case-insensitive file system.
+- **Imports**: a file has the name of its class, with the same case (`std.graphics.RGB` is `graphics/RGB.cool`). Add a new stdlib file to the list in `stdlib.rs`, a test verifies it.
 
 ## Language example
 
@@ -82,7 +87,7 @@ Statements are separated by `;`, including after the `}` of a block, and the las
 - Every bug fix or feature needs a test. For the language or the VM, add `<name>.cool` and `<name>.expected.txt` in `integration_tests/resources`, and a `test_<name>` function in `integration_tests/src/main.rs`.
 - For a compilation error, add a line to `integration_tests/resources/errors/types.cool` ending with `// ERROR: <message>`, or a source in `test_program_errors`.
 - Test graphics with `virtualmachine::run_headless`, which returns the pixels of the canvas. It also takes the standard input of the program.
-- A program stopped by a fault (out of bounds, division by zero) only logs an error: check that its output stops at the expected place.
+- For a program stopped by a runtime error, use `compile_and_fail`: it checks the message, the call stack, and the output before the error.
 
 ## Debugging
 

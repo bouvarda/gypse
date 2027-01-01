@@ -9,6 +9,7 @@ It was inspired from this project: https://github.com/mykolav/coollang-2020-fs, 
 It is composed of:
 - The gypse compiler: Compile program written in COOL language into custom bytecode
 - The gypse virtual machine: Execute the compiled bytecode
+- The `gypse` command line, to compile and run programs
 - [common package shared between compiler and virtualmachine]
 - [integration tests package]
 
@@ -41,10 +42,27 @@ There are different types available:
 
 A very simple standard library is provided with the compiler, it contains common data structures: array, list, hashmap, plus some helpers (ex: quicksort).
 
+### Command line
+
+Install the `gypse` command with `cargo install --path cli`, or replace `gypse` by `cargo run --release -p gypse --` in the commands below. It works from any directory:
+```bash
+gypse run program.cool              # compile and run, without creating any file
+gypse build program.cool            # create program.bin, and its readable bytecode program.asm
+gypse build program.cool -o output  # create output and output.asm
+gypse run program.bin               # run a program already built
+```
+The errors are displayed on stderr. The exit code is 0 on success, 1 if the compilation or the program failed, and 2 if the command is incorrect.
+
+### Imports
+
+`import a.b.Name;` loads the file `a/b/Name.cool`, relatively to the directory of the main source file. The imports starting with `std` are in the standard library, which is embedded in the compiler (ex: `import std.collection.List;`).
+A file has the same name as its class. The case must be exact on all the platforms, even on Windows.
+
 ### Run the samples
 
 Sample programs are in `integration_tests/resources`. From the project root:
 ```bash
+cargo build --workspace               # everything, including the command line
 cargo run --release                   # mandelbrot
 cargo run --release -- draw_simple    # any other sample
 cargo test --workspace                # all the tests, graphics are tested without opening a window
@@ -56,7 +74,7 @@ The compiler takes as input source files in the COOL language and produce a bina
 
 ### Phase 1: Parsing
 The COOL source code is parsed into an Abstract Syntax Tree, using the COOL grammar rules. Some syntax de-sugar can be performed to simplify the AST (ex: class constructor is generated).
-The "imports" referenced by the main source file are also parsed recursively. The implicit imports on std.collection.Any and std.collection.String are explicitly added.
+The "imports" referenced by the main source file are also parsed recursively. The implicit imports on std.Any and std.String are explicitly added.
 
 ### Phase 2: Semantic check
 The types of the whole program are verified before the code generation: declarations, assignments, operators, conditions, method calls and returned values. All the errors are reported with their location:
@@ -112,6 +130,7 @@ struct ExecutableHeader {
     data_header: SectionHeader,
     text_header: SectionHeader,
     debug_header: SectionHeader,
+    symbols_header: SectionHeader,
 }
 
 #[repr(C)]
@@ -136,6 +155,7 @@ And for each section defined in the header binary data follows in this order:
       - If offset flag is on: offset value (2-bytes)
       - If scale flag is on: scale value (compressed on 3-bits, can be either 1, 2, 4 or 8), scale register code (3 bits)
 - The debug section: contains the bytecode source map for step-by-step debugger
+- The symbols section: always present, it is used to display the runtime errors. For each method, in the order of the text section: its address (4 bytes), its number of arguments without "this" (4 bytes), and its name (null-terminated)
 
 ## Gypse Virtual machine
 It has the following properties:
@@ -187,9 +207,19 @@ The data layout is defined at compile time.
 ### Syscalls
 Some system calls are implemented in the virtual machine, ex:
 - Heap allocation (used by new operator)
-- Exit process (available in Any class)
+- Exit process, or abort it with an error message (available in Any class)
 - Array internal allocation (only in Array class)
 - String internal (only in String class)
+
+### Runtime errors
+A program is stopped by an array index or a substring out of bounds, a division by zero, an exhausted heap, or a call to `abort`. The error is displayed on stderr with the methods being executed, the most recent call first:
+```
+runtime error: array index 9 is out of bounds (length: 2)
+  at Array.get
+  at Main.sum
+  at Main constructor
+```
+The call stack is found by walking through the stack frames, with the symbols section of the executable. It has no cost while the program is running.
 
 ### Debugger
 When the executable is compiled with debug mode, the virtual machine can stop on breakpoints and allow to do step-by-step debugging, and allow to display heap, stack, and register information.

@@ -1,6 +1,6 @@
 use std::io::{BufRead, Write};
-use common::EXEC_DEBUG_FLAG;
-use log::error;
+use std::mem::size_of;
+use common::{ExecutableHeader, EXEC_DEBUG_FLAG, EXEC_MAGIC, EXEC_VERSION};
 use crate::debugger::Debugger;
 use crate::heap::Heap;
 use crate::memory::PhysicalMemory;
@@ -15,8 +15,17 @@ pub enum ProcessState {
     STOPPED,
 }
 
-pub struct Process {
+/// Method of the program, used to display the runtime errors
+#[derive(Debug, Clone)]
+pub struct MethodInfo {
+    pub addr: u32,
+    pub args_count: u32, // without 'this'
+    pub is_entry: bool,
     pub name: String,
+}
+
+pub struct Process {
+    methods: Vec<MethodInfo>,
     pub state: ProcessState,
     pub paging: Paging,
     pub heap: Heap,
@@ -32,12 +41,10 @@ pub struct Process {
     pub debugger: Debugger,
 }
 
-const BIN_VERSION: u8 = 2;
-
 impl Process {
-    pub fn new(name: &str, stdin: Box<dyn BufRead>, stdout: Box<dyn Write>, vm_flags: u8) -> Process {
+    pub fn new(stdin: Box<dyn BufRead>, stdout: Box<dyn Write>, vm_flags: u8) -> Process {
         Process {
-            name: String::from(name),
+            methods: vec![],
             state: ProcessState::CREATED,
             paging: Paging::new(),
             heap: Heap::empty(),
@@ -77,37 +84,22 @@ impl Process {
     }
 
     pub fn load_from_binary(&mut self, buffer: Vec<u8>, memory: &mut PhysicalMemory) -> Result<(), Interruption> {
-        #[repr(C)]
-        struct ExecutableHeader {
-            magic: [u8; 4],
-            version: u8,
-            flags: u8,
-            entry: u32,
-            data_header: SectionHeader,
-            text_header: SectionHeader,
-            debug_header: SectionHeader,
+        if buffer.len() < size_of::<ExecutableHeader>() || !buffer.starts_with(&EXEC_MAGIC) {
+            return Err(Interruption::KernelPanic(String::from("this is not a Gypse program")));
+        }
+        // the size is verified, and all the values are valid for a header made of integers
+        let header = unsafe { buffer.as_ptr().cast::<ExecutableHeader>().read_unaligned() };
+        if header.version != EXEC_VERSION {
+            return Err(Interruption::KernelPanic(format!(
+                "unsupported program version {} (expected: {EXEC_VERSION}), it must be built again", header.version
+            )));
+        }
+        // the symbols are at the end of the file
+        let symbols = &header.symbols_header;
+        if buffer.len() < (symbols.offset + symbols.size) as usize {
+            return Err(Interruption::KernelPanic(String::from("the program file is truncated")));
         }
 
-        #[repr(C)]
-        struct SectionHeader {
-            offset: u32,
-            size: u32,
-        }
-
-        let (head, body, _tail) = unsafe { buffer.align_to::<ExecutableHeader>() };
-        if !head.is_empty() {
-            error!("Executable header is not aligned");
-            return Err(Interruption::KernelPanic);
-        }
-        let header = &body[0];
-        if header.magic != [0x43, 0x4f, 0x4f, 0x4c] {
-            error!("Invalid Executable magic");
-            return Err(Interruption::KernelPanic);
-        }
-        if header.version != BIN_VERSION {
-            error!("Unsupported Executable version");
-            return Err(Interruption::KernelPanic);
-        }
         self.text_segment_addr = 0x00000000;
         self.data_segment_addr = header.text_header.size;
 
@@ -124,18 +116,36 @@ impl Process {
         self.heap = Heap::new(self.heap_segment_addr, 0xffff0000); // reserve space for the stack at high memory addresses
 
         self.text_entry_addr = header.entry;
+        self.load_methods(&buffer[symbols.offset as usize..(symbols.offset + symbols.size) as usize]);
         Ok(())
+    }
+
+    // read the names of the methods, they are not needed in the virtual memory
+    fn load_methods(&mut self, mut symbols: &[u8]) {
+        let read_u32 = |bytes: &[u8]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        while !symbols.is_empty() {
+            let addr = read_u32(symbols);
+            let args_count = read_u32(&symbols[4..]);
+            let name: Vec<u8> = symbols[8..].iter().copied().take_while(|c| *c != 0).collect();
+            symbols = &symbols[8 + name.len() + 1..];
+            self.methods.push(MethodInfo {
+                addr,
+                args_count,
+                is_entry: addr == self.text_entry_addr,
+                name: String::from_utf8_lossy(&name).into_owned(),
+            });
+        }
+    }
+
+    /// Method containing an instruction (the methods are sorted by address)
+    pub fn find_method(&self, addr: u32) -> Option<&MethodInfo> {
+        let next = self.methods.partition_point(|m| m.addr <= addr);
+        self.methods[..next].last()
     }
 
     fn load_segment_into_memory(&mut self, buffer: &Vec<u8>, offset: u32, size: u32, memory: &mut PhysicalMemory, segment_virtual_addr: u32) {
         let segment_start = offset as usize;
         let segment_end = segment_start + size as usize;
         memory.write_slice(self, segment_virtual_addr, &buffer[segment_start..segment_end]);
-    }
-
-    // Get the physical address for a virtual address
-    pub fn get_physical_addr(&mut self, virtual_addr: u32) -> Result<u32, Interruption> {
-        self.paging.translate_virtual_to_physical(virtual_addr)
-            .map_err(|_| Interruption::ProcessFault)
     }
 }
