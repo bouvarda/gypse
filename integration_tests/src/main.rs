@@ -339,6 +339,72 @@ mod tests {
         }
     }
 
+    const SNAKE_HEAD: u32 = 0x8CDE78;
+    const SNAKE_DEAD: u32 = 0x965A5A;
+    const SNAKE_FOOD: u32 = 0xEB5757;
+
+    // The snake starts at (5, 10) to the right, the first food is at (0, 0) as the time starts at 0.
+    // The first move is 200 ms after the start, then there is one every 140 ms.
+    #[test]
+    fn test_snake_keyboard() {
+        let mut script = vec![
+            (100, InputEvent::KeyDown(common::KEY_SPACE)),
+            (150, InputEvent::KeyDown(common::KEY_LEFT)), // U-turn: ignored
+            (160, InputEvent::KeyDown(common::KEY_UP)),
+            (1600, InputEvent::KeyDown(b'A')),
+        ];
+        // in the corner, just after eating
+        let (canvas, output) = play_snake(&script, 2300);
+        assert_eq!(output, "Best score: 1\n");
+        assert_eq!(cell_color(&canvas, 0, 0), SNAKE_HEAD);
+        assert_eq!(canvas.pixels.iter().filter(|p| **p == SNAKE_FOOD).count(), 176); // a new one
+
+        // the snake hits the wall
+        let (canvas, output) = play_snake(&script, 3000);
+        assert_eq!(output, "Best score: 1\n");
+        assert_eq!(cell_color(&canvas, 0, 0), SNAKE_DEAD);
+
+        // play again: the best score is kept
+        script.push((3000, InputEvent::KeyDown(common::KEY_ENTER)));
+        let (canvas, output) = play_snake(&script, 3250);
+        assert_eq!(output, "Best score: 1\n");
+        assert_eq!(cell_color(&canvas, 6, 10), SNAKE_HEAD);
+    }
+
+    #[test]
+    fn test_snake_mouse() {
+        let script = vec![
+            (50, InputEvent::MouseDown(common::MOUSE_LEFT)), // not on the button
+            (60, InputEvent::MouseUp(common::MOUSE_LEFT)),
+            (100, InputEvent::MouseMove(240, 240)),
+            (100, InputEvent::MouseDown(common::MOUSE_LEFT)),
+            (110, InputEvent::MouseUp(common::MOUSE_LEFT)),
+            (350, InputEvent::MouseMove(200, 400)), // turn down after one move
+            (350, InputEvent::MouseDown(common::MOUSE_LEFT)),
+            (500, InputEvent::KeyDown(b'P')), // pause after two moves
+        ];
+        let (canvas, _) = play_snake(&script, 5000);
+        assert_eq!(cell_color(&canvas, 6, 11), SNAKE_HEAD);
+    }
+
+    fn play_snake(script: &InputScript, end: u32) -> (virtualmachine::Screenshot, String) {
+        let mut script = script.clone();
+        script.push((end, InputEvent::CloseWindow));
+        let program = compiler::compile(Path::new("./resources/snake.cool"), false).expect("Cannot compile");
+        let stdout_path = Path::new("./test_results").join(format!("snake_{}_{end}.stdout.txt", script.len()));
+        fs::create_dir_all("./test_results").expect("Failed to create test_results directory");
+        let stdout = Box::new(File::create(&stdout_path).unwrap());
+        let canvas = virtualmachine::run_scripted(program.binary, Box::new(std::io::empty()), stdout, script, 0)
+            .expect("The program has failed")
+            .expect("The program has no canvas");
+        (canvas, fs::read_to_string(stdout_path).unwrap())
+    }
+
+    // color of the corner of a cell, inside of its border
+    fn cell_color(canvas: &virtualmachine::Screenshot, col: usize, row: usize) -> u32 {
+        canvas.pixels[(40 + row * 20 + 2) * canvas.width + col * 20 + 2]
+    }
+
     #[test]
     fn test_draw_simple() {
         let source = fs::read_to_string("./resources/draw_simple.cool").unwrap();

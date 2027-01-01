@@ -1,0 +1,378 @@
+// Snake, to show the keyboard, the mouse and the canvas.
+//
+// - Play: click on the button, or press Space or Enter
+// - Turn: arrow keys or WASD, or click where the snake must go
+// - Pause: P or Space
+// - Quit: Escape, or close the window
+import std.collection.Array;
+import std.graphics.Canvas;
+import std.graphics.RGB;
+import std.input.Keyboard;
+import std.input.Mouse;
+import std.utils.Random;
+import std.utils.Time;
+
+// Objects are never freed from the memory: the colors are created only once
+class Colors() {
+    var bar: RGB = new RGB(24, 28, 38);
+    var board: RGB = new RGB(38, 44, 58);
+    var board_light: RGB = new RGB(43, 50, 66);
+    var body: RGB = new RGB(92, 184, 92);
+    var head: RGB = new RGB(140, 222, 120);
+    var eye: RGB = new RGB(20, 30, 20);
+    var dead: RGB = new RGB(150, 90, 90);
+    var food: RGB = new RGB(235, 87, 87);
+    var text: RGB = new RGB(230, 233, 240);
+    var gold: RGB = new RGB(242, 201, 76);
+    var button: RGB = new RGB(60, 120, 216);
+    var button_hover: RGB = new RGB(95, 155, 245);
+}
+
+// The board is a grid of cells, below a bar with the score
+class Screen(var cols: Int, var rows: Int) {
+    var cell: Int = 20;
+    var bar: Int = 40;
+    var width: Int = cols * cell;
+    var height: Int = bar + rows * cell;
+    var button_size: Int = 80;
+    var button_x: Int = (width - button_size) / 2;
+    var button_y: Int = bar + (rows * cell - button_size) / 2;
+    var colors: Colors = new Colors();
+    var digits: Array = new Array(10);
+    var canvas: Canvas = new Canvas(width, height);
+
+    {
+        // 3x5 pixels per digit, one bit per pixel starting from the top left corner
+        digits.put(0, 31599);
+        digits.put(1, 11415);
+        digits.put(2, 29671);
+        digits.put(3, 29647);
+        digits.put(4, 23497);
+        digits.put(5, 31183);
+        digits.put(6, 31215);
+        digits.put(7, 29257);
+        digits.put(8, 31727);
+        digits.put(9, 31695);
+    };
+
+    def draw_empty(col: Int, row: Int): Unit = {
+        var color: RGB = if (((col + row) & 1) == 0) colors.board else colors.board_light;
+        canvas.fill_rect(col * cell, bar + row * cell, cell, cell, color);
+    };
+
+    def draw_body(col: Int, row: Int, color: RGB): Unit = {
+        canvas.fill_rect(col * cell + 1, bar + row * cell + 1, cell - 2, cell - 2, color);
+    };
+
+    // the eyes are on the side of the direction (dx, dy)
+    def draw_head(col: Int, row: Int, dx: Int, dy: Int, color: RGB): Unit = {
+        draw_body(col, row, color);
+        var x: Int = col * cell + 8 + dx * 4;
+        var y: Int = bar + row * cell + 8 + dy * 4;
+        canvas.fill_rect(x + dy * 4, y + dx * 4, 4, 4, colors.eye);
+        canvas.fill_rect(x - dy * 4, y - dx * 4, 4, 4, colors.eye);
+    };
+
+    def draw_food(col: Int, row: Int): Unit = {
+        var x: Int = col * cell;
+        var y: Int = bar + row * cell;
+        canvas.fill_rect(x + 3, y + 6, 14, 8, colors.food);
+        canvas.fill_rect(x + 6, y + 3, 8, 14, colors.food);
+        canvas.fill_rect(x + 4, y + 4, 12, 12, colors.food);
+    };
+
+    def draw_bar(score: Int, best: Int): Unit = {
+        canvas.fill_rect(0, 0, width, bar, colors.bar);
+        draw_number(score, 12 + 16 * count_digits(score), colors.text);
+        draw_number(best, width - 8, colors.gold);
+    };
+
+    private def count_digits(number: Int): Int = {
+        var count: Int = 1;
+        while (number > 9) {
+            number = number / 10;
+            count = count + 1;
+        };
+        count
+    };
+
+    // from the last digit to the first one
+    private def draw_number(number: Int, right: Int, color: RGB): Unit = {
+        var count: Int = count_digits(number);
+        while (count > 0) {
+            right = right - 16;
+            draw_digit(number - number / 10 * 10, right, color);
+            number = number / 10;
+            count = count - 1;
+        };
+    };
+
+    private def draw_digit(digit: Int, x: Int, color: RGB): Unit = {
+        var bits: Int = digits.get(digit);
+        var i: Int = 0;
+        while (i < 15) {
+            if (((bits >> (14 - i)) & 1) == 1) {
+                var row: Int = i / 3;
+                canvas.fill_rect(x + (i - row * 3) * 4, 10 + row * 4, 4, 4, color);
+            };
+            i = i + 1;
+        };
+    };
+
+    def is_on_button(x: Int, y: Int): Bool = {
+        x >= button_x && x < button_x + button_size && y >= button_y && y < button_y + button_size
+    };
+
+    // a triangle pointing to the right
+    def draw_button(hover: Bool): Unit = {
+        var color: RGB = if (hover) colors.button_hover else colors.button;
+        canvas.fill_rect(button_x, button_y, button_size, button_size, color);
+        var i: Int = 0;
+        while (i < 20) {
+            canvas.fill_rect(button_x + 24 + i * 2, button_y + 20 + i, 2, 40 - i * 2, colors.text);
+            i = i + 1;
+        };
+    };
+}
+
+// The cells of the board are numbered row by row
+class Snake(var capacity: Int) {
+    var cells: Array = new Array(capacity); // circular buffer, the head is the last element
+    var occupied: Array = new Array(capacity); // for each cell of the board: 1 if the snake is on it
+    var head_index: Int = 0 - 1;
+    var length: Int = 0;
+
+    // 0 is the head
+    def get(i: Int): Int = {
+        var index: Int = head_index - i;
+        if (index < 0) { index = index + capacity; };
+        cells.get(index)
+    };
+
+    def contains(cell: Int): Bool = {
+        var value: Int = occupied.get(cell);
+        value == 1
+    };
+
+    def add_head(cell: Int): Unit = {
+        head_index = head_index + 1;
+        if (head_index == capacity) { head_index = 0; };
+        cells.put(head_index, cell);
+        occupied.put(cell, 1);
+        length = length + 1;
+    };
+
+    def remove_tail(): Unit = {
+        occupied.put(get(length - 1), 0);
+        length = length - 1;
+    };
+}
+
+class Game(var cols: Int, var rows: Int) {
+    var screen: Screen = new Screen(cols, rows);
+    var keyboard: Keyboard = new Keyboard();
+    var mouse: Mouse = new Mouse();
+    var time: Time = new Time();
+    var random: Random = new Random(time.now());
+    var snake: Snake = null;
+    var food: Int = 0;
+    var dx: Int = 1;
+    var dy: Int = 0;
+    var score: Int = 0;
+    var best: Int = 0;
+    var playing: Bool = false;
+    var game_over: Bool = false;
+    var hover: Bool = false;
+    var next_move: Int = 0; // time of the next move
+
+    def run(): Unit = {
+        reset();
+        pause();
+        while (screen.canvas.is_open()) {
+            if (playing) {
+                if (time.now() >= next_move) {
+                    turn();
+                    if (playing) { move(); };
+                };
+            } else {
+                wait_for_start();
+            };
+            time.sleep(5);
+        };
+        out_string("Best score: ");
+        out_int(best);
+        out_nl();
+    };
+
+    private def reset(): Unit = {
+        snake = new Snake(cols * rows);
+        dx = 1;
+        dy = 0;
+        score = 0;
+        game_over = false;
+        var middle: Int = rows / 2 * cols;
+        snake.add_head(middle + 3);
+        snake.add_head(middle + 4);
+        snake.add_head(middle + 5);
+        place_food();
+    };
+
+    // the first free cell, starting from a random one
+    private def place_food(): Unit = {
+        food = random.next(cols * rows);
+        while (snake.contains(food)) {
+            food = food + 1;
+            if (food == cols * rows) { food = 0; };
+        };
+    };
+
+    private def row_of(cell: Int): Int = cell / cols;
+    private def col_of(cell: Int): Int = cell - cell / cols * cols;
+
+    private def draw_snake(): Unit = {
+        var i: Int = snake.length - 1;
+        var color: RGB = if (game_over) screen.colors.dead else screen.colors.body;
+        while (i > 0) {
+            screen.draw_body(col_of(snake.get(i)), row_of(snake.get(i)), color);
+            i = i - 1;
+        };
+        color = if (game_over) screen.colors.dead else screen.colors.head;
+        screen.draw_head(col_of(snake.get(0)), row_of(snake.get(0)), dx, dy, color);
+    };
+
+    private def draw_all(): Unit = {
+        screen.draw_bar(score, best);
+        var i: Int = 0;
+        while (i < cols * rows) {
+            screen.draw_empty(col_of(i), row_of(i));
+            i = i + 1;
+        };
+        screen.draw_food(col_of(food), row_of(food));
+        draw_snake();
+    };
+
+    // show the button, to start, resume or play again
+    private def pause(): Unit = {
+        playing = false;
+        draw_all();
+        hover = screen.is_on_button(mouse.x(), mouse.y());
+        screen.draw_button(hover);
+    };
+
+    private def wait_for_start(): Unit = {
+        var is_over: Bool = screen.is_on_button(mouse.x(), mouse.y());
+        if (is_over != hover) {
+            hover = is_over;
+            screen.draw_button(hover);
+        };
+        var start: Bool = mouse.was_clicked(mouse.LEFT) && is_over;
+        var key: Int = keyboard.next_key();
+        while (key != 0) {
+            if (key == keyboard.SPACE || key == keyboard.ENTER || (key == 80 && !game_over)) {
+                start = true;
+            };
+            key = keyboard.next_key();
+        };
+        if (start) {
+            // nobody can start twice at the same time: the food will be at different places
+            random.seed = time.now();
+            if (game_over) { reset(); };
+            draw_all();
+            playing = true;
+            next_move = time.now() + 200;
+        };
+    };
+
+    // One turn per move: the next keys are kept for the next moves, a fast U-turn is possible
+    private def turn(): Unit = {
+        var turned: Bool = false;
+        var key: Int = 0 - 1;
+        while (key != 0 && !turned && playing) {
+            key = keyboard.next_key();
+            if (key == keyboard.LEFT || key == 65) { turned = set_direction(0 - 1, 0); };
+            if (key == keyboard.RIGHT || key == 68) { turned = set_direction(1, 0); };
+            if (key == keyboard.UP || key == 87) { turned = set_direction(0, 0 - 1); };
+            if (key == keyboard.DOWN || key == 83) { turned = set_direction(0, 1); };
+            if (key == keyboard.SPACE || key == 80) { pause(); };
+        };
+        if (mouse.was_clicked(mouse.LEFT) && !turned && playing) {
+            turn_to(mouse.x() / screen.cell, (mouse.y() - screen.bar) / screen.cell);
+        };
+    };
+
+    // the snake can only turn left or right, return false if it does not turn
+    private def set_direction(new_dx: Int, new_dy: Int): Bool = {
+        var can_turn: Bool = (dx == 0) != (new_dx == 0);
+        if (can_turn) {
+            dx = new_dx;
+            dy = new_dy;
+        };
+        can_turn
+    };
+
+    private def turn_to(col: Int, row: Int): Unit = {
+        var head_col: Int = col_of(snake.get(0));
+        var head_row: Int = row_of(snake.get(0));
+        if (dx != 0) {
+            if (row < head_row) { set_direction(0, 0 - 1); };
+            if (row > head_row) { set_direction(0, 1); };
+        } else {
+            if (col < head_col) { set_direction(0 - 1, 0); };
+            if (col > head_col) { set_direction(1, 0); };
+        };
+    };
+
+    // Only the modified cells are drawn
+    private def move(): Unit = {
+        var head: Int = snake.get(0);
+        var col: Int = col_of(head) + dx;
+        var row: Int = row_of(head) + dy;
+        var next: Int = row * cols + col;
+        var tail: Int = snake.get(snake.length - 1);
+
+        if (col < 0 || col >= cols || row < 0 || row >= rows) {
+            lose();
+        } else {
+            // the tail leaves its cell at the same time
+            if (snake.contains(next) && next != tail) {
+                lose();
+            } else {
+                if (next != food) {
+                    snake.remove_tail();
+                    screen.draw_empty(col_of(tail), row_of(tail));
+                };
+                snake.add_head(next);
+                screen.draw_body(col_of(head), row_of(head), screen.colors.body);
+                screen.draw_empty(col, row);
+                screen.draw_head(col, row, dx, dy, screen.colors.head);
+                if (next == food) { eat(); };
+            };
+        };
+        // faster and faster
+        var delay: Int = 140 - score * 3;
+        next_move = time.now() + (if (delay < 60) 60 else delay);
+    };
+
+    private def eat(): Unit = {
+        score = score + 1;
+        if (score > best) { best = score; };
+        if (snake.length == cols * rows) {
+            lose(); // no more space: this is the perfect score
+        } else {
+            place_food();
+            screen.draw_food(col_of(food), row_of(food));
+            screen.draw_bar(score, best);
+        };
+    };
+
+    private def lose(): Unit = {
+        game_over = true;
+        pause();
+    };
+}
+
+class Main() {
+    {
+        new Game(24, 20).run();
+    };
+}

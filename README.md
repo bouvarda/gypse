@@ -74,6 +74,8 @@ class Main() {
 ```
 The window displays the canvas 60 times per second, even in the middle of a drawing: to avoid flickering, draw only what has changed. Create the objects such as colors before the main loop, as the memory is never freed.
 
+`integration_tests/resources/snake.cool` is a complete game: `cargo run --release -- snake`. Play with the arrow keys or WASD, or by clicking where the snake must go. P or Space pauses the game.
+
 ### Command line
 
 Install the `gypse` command with `cargo install --path cli`, or replace `gypse` by `cargo run --release -p gypse --` in the commands below. It works from any directory:
@@ -96,6 +98,7 @@ Sample programs are in `integration_tests/resources`. From the project root:
 ```bash
 cargo build --workspace               # everything, including the command line
 cargo run --release                   # mandelbrot
+cargo run --release -- snake          # a game, with the keyboard or the mouse
 cargo run --release -- draw_simple    # any other sample
 cargo test --workspace                # all the tests, graphics are tested without opening a window
 ```

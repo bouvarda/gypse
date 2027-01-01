@@ -12,6 +12,7 @@ cargo test --workspace                # all the tests, no window is opened
 cargo test -p compiler                # a single crate
 cargo test -p integration_tests qsort # a single sample
 cargo run --release                   # mandelbrot, opens a window until it is closed
+cargo run --release -- snake          # game using the keyboard and the mouse
 cargo run --release -- draw_simple    # any other sample of integration_tests/resources
 cargo run --release -p gypse -- run path/to/file.cool   # command line, see its usage with "help"
 ```
