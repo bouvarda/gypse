@@ -16,6 +16,7 @@ class C() extends B() {
 }
 
 class Main() {
+    virtual def main_virtual(): Int = 7;
     def print(a: A): Unit = {
         out_int(a.one());
         out_string(" ");
@@ -34,5 +35,7 @@ class Main() {
         out_int(b.four());
         out_nl();
         b.name();
+        out_nl();
+        out_int(main_virtual());
     };
 }

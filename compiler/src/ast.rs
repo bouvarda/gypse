@@ -4,10 +4,15 @@
 use crate::ast::Expr::{BinaryOp, MethodCall, Super, This, VarAccess, VarRef};
 use crate::ast::Op::Assign;
 use crate::ast::Statement::ExprStmt;
-use crate::types::{ANY_TYPE, CTOR_NAME, SOURCE_FILE_EXTENSION};
+use crate::diagnostics::Pos;
+use crate::types::{
+    ANY_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, NULL_TYPE, PRIMITIVE_TYPES, SOURCE_FILE_EXTENSION,
+    UNIT_TYPE, UNKNOWN_TYPE,
+};
 use common::{OBJECT_HEADER_SIZE, WORD_SIZE};
 
 use std::fmt::Debug;
+use std::path::PathBuf;
 
 #[derive(PartialEq, Debug, Clone)]
 pub struct Program {
@@ -16,19 +21,45 @@ pub struct Program {
 }
 
 impl Program {
+    pub fn get_class(&self, name: &str) -> Option<&Class> {
+        self.classes.iter().find(|c| c.class_type == name)
+    }
+
+    /// Find a class that must exist, this is verified by the type checker
     pub fn find_class(&self, name: &str) -> &Class {
-        for c in &self.classes {
-            if c.class_type == name {
-                return c;
+        self.get_class(name)
+            .unwrap_or_else(|| panic!("Class not found: {name}"))
+    }
+
+    /// Type of an expression having several possible results (ex: if-else)
+    pub fn common_type(&self, a: &str, b: &str) -> String {
+        let is_primitive = |t| PRIMITIVE_TYPES.contains(&t);
+        let result = match (a, b) {
+            _ if a == b => a,
+            (UNKNOWN_TYPE, _) | (_, UNKNOWN_TYPE) => UNKNOWN_TYPE,
+            (UNIT_TYPE, _) | (_, UNIT_TYPE) => UNIT_TYPE,
+            (INT_TYPE, FLOAT_TYPE) | (FLOAT_TYPE, INT_TYPE) => FLOAT_TYPE,
+            (NULL_TYPE, t) | (t, NULL_TYPE) if !is_primitive(t) => t,
+            _ => {
+                // closest common parent
+                let mut ancestor = self.get_class(a);
+                while let (Some(class), Some(other)) = (ancestor, self.get_class(b)) {
+                    if other.is_subclass_of(&class.class_type, self) {
+                        return class.class_type.clone();
+                    }
+                    ancestor = class.extends.as_ref().and_then(|p| self.get_class(p));
+                }
+                ANY_TYPE
             }
-        }
-        panic!("Class not found: {name}")
+        };
+        result.to_string()
     }
 }
 
 #[derive(PartialEq, Debug, Clone, Eq, Hash)]
 pub struct Import {
     pub parts: Vec<String>,
+    pub pos: Pos,
 }
 
 impl Import {
@@ -38,10 +69,12 @@ impl Import {
                 parts: vec![String::from(
                     init.strip_suffix(SOURCE_FILE_EXTENSION).unwrap(),
                 )],
+                pos: Pos::default(),
             }
         } else {
             Import {
                 parts: vec![String::from(init)],
+                pos: Pos::default(),
             }
         }
     }
@@ -49,6 +82,8 @@ impl Import {
 
 #[derive(PartialEq, Debug, Clone)]
 pub struct Class {
+    pub file: PathBuf, // where the class is defined
+    pub pos: Pos,
     pub class_type: String,
     pub ctor_args: Vec<String>,
     pub extends: Option<String>,
@@ -62,6 +97,8 @@ impl Class {
     #[allow(dead_code)] // used in tests
     pub fn empty(name: String) -> Class {
         Class {
+            file: PathBuf::new(),
+            pos: Pos::default(),
             class_type: name.clone(),
             ctor_args: vec![],
             extends: Some(ANY_TYPE.to_string()),
@@ -77,12 +114,15 @@ impl Class {
                     return_expr: Box::from(This),
                 }),
                 return_type: name.clone(),
+                pos: Pos::default(),
             }],
             init_blocks: vec![],
         }
     }
 
     pub fn new(
+        file: PathBuf,
+        pos: Pos,
         class_type: String,
         ctor_args: Vec<String>,
         extends: Option<String>,
@@ -92,6 +132,8 @@ impl Class {
         init_blocks: Vec<Block>,
     ) -> Class {
         let mut result = Class {
+            file,
+            pos,
             class_type,
             ctor_args,
             extends,
@@ -129,11 +171,10 @@ impl Class {
         fields
     }
 
-    pub fn find_field(&self, name: &str, program: &Program) -> Field {
+    pub fn find_field(&self, name: &str, program: &Program) -> Option<Field> {
         self.all_fields(program)
             .into_iter()
             .find(|f| f.name == name)
-            .unwrap_or_else(|| panic!("Field not found: {name}"))
     }
 
     pub fn find_field_offset(&self, name: &str, program: &Program) -> Option<i16> {
@@ -146,10 +187,11 @@ impl Class {
 
     pub fn is_subclass_of(&self, class_type: &str, program: &Program) -> bool {
         self.class_type == class_type
-            || self
-                .extends
-                .as_ref()
-                .is_some_and(|parent| program.find_class(parent).is_subclass_of(class_type, program))
+            || self.extends.as_ref().is_some_and(|parent| {
+                program
+                    .find_class(parent)
+                    .is_subclass_of(class_type, program)
+            })
     }
 
     pub fn lookup_method<'a>(
@@ -185,6 +227,7 @@ impl Class {
                     Box::new(Super),
                     "__init__".to_owned(),
                     Box::new(super_args),
+                    self.pos,
                 );
                 // the fields are not assigned yet: expose the arguments as local variables
                 let mut args_as_vars: Vec<Statement> = vec![];
@@ -194,7 +237,8 @@ impl Class {
                         args_as_vars.push(Statement::VarDeclStmt(
                             arg_name.clone(),
                             field.field_type.clone(),
-                            VarRef(format!("_{arg_name}")),
+                            VarRef(format!("_{arg_name}"), field.pos),
+                            field.pos,
                         ));
                     }
                 }
@@ -219,9 +263,10 @@ impl Class {
             });
             // "this.a = _a;"
             stmts.push(ExprStmt(BinaryOp(
-                Box::new(VarAccess(Box::new(This), arg_name.clone())),
+                Box::new(VarAccess(Box::new(This), arg_name.clone(), field.pos)),
                 Assign,
-                Box::new(VarRef(arg_name_with_prefix)),
+                Box::new(VarRef(arg_name_with_prefix, field.pos)),
+                field.pos,
             )));
         }
         // inject init block in the constructor
@@ -245,6 +290,7 @@ impl Class {
                 stmts,
                 return_expr: Box::new(This),
             }),
+            pos: self.pos,
         }
     }
 }
@@ -253,6 +299,7 @@ impl Class {
 pub struct Field {
     pub name: String,
     pub field_type: String,
+    pub pos: Pos,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -269,11 +316,12 @@ pub struct Method {
     pub args: Vec<MethodArg>,
     pub return_type: String,
     pub body: Expr,
+    pub pos: Pos,
 }
 
 #[derive(PartialEq, Debug, Clone)]
 pub enum Statement {
-    VarDeclStmt(String, String, Expr),
+    VarDeclStmt(String, String, Expr, Pos),
     ExprStmt(Expr),
 }
 
@@ -293,6 +341,7 @@ pub enum MatchPattern {
 pub struct MatchCase {
     pub pattern: MatchPattern,
     pub block: Block,
+    pub pos: Pos,
 }
 
 #[derive(PartialEq, Debug, Clone)]
@@ -336,6 +385,29 @@ impl Op {
         }
     }
 
+    pub fn symbol(&self) -> &'static str {
+        match self {
+            Op::Add => "+",
+            Op::Sub => "-",
+            Op::Mul => "*",
+            Op::Div => "/",
+            Op::Gt => ">",
+            Op::Ge => ">=",
+            Op::Lt => "<",
+            Op::Le => "<=",
+            Op::Eq => "==",
+            Op::Ne => "!=",
+            Op::Assign => "=",
+            Op::And => "&&",
+            Op::Or => "||",
+            Op::BitwiseAnd => "&",
+            Op::BitwiseOr => "|",
+            Op::BitwiseXOr => "^",
+            Op::LeftShift => "<<",
+            Op::RightShift => ">>",
+        }
+    }
+
     pub fn is_arithmetic(&self) -> bool {
         *self == Op::Add || *self == Op::Sub || *self == Op::Mul || *self == Op::Div
     }
@@ -367,33 +439,51 @@ pub enum Expr {
     Null,
     This,
     Super,
-    New(String, Box<Vec<Expr>>),  // new A(v1, v2)
-    VarAccess(Box<Expr>, String), // this.a
-    VarRef(String),               // a
-    StringLiteral(String),
-    IntegerLiteral(i32),
-    FloatLiteral(f32),
+    New(String, Box<Vec<Expr>>, Pos),  // new A(v1, v2)
+    VarAccess(Box<Expr>, String, Pos), // this.a
+    VarRef(String, Pos),               // a
+    StringLiteral(String, Pos),
+    IntegerLiteral(i32, Pos),
+    FloatLiteral(f32, Pos),
     Not(Box<Expr>),
     Minus(Box<Expr>),
     If(Box<Expr>, Box<Expr>),
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
     While(Box<Expr>, Box<Expr>),
     BlockRef(Block),
-    BinaryOp(Box<Expr>, Op, Box<Expr>),
-    MethodCall(Box<Expr>, String, Box<Vec<Expr>>),
-    Match(Box<Expr>, Vec<MatchCase>),
+    BinaryOp(Box<Expr>, Op, Box<Expr>, Pos), // position of the operator
+    MethodCall(Box<Expr>, String, Box<Vec<Expr>>, Pos), // position of the method name
+    Match(Box<Expr>, Vec<MatchCase>, Pos),
     Syscall(String),
 }
 
 impl Expr {
+    /// Position in the source, if known
+    pub fn pos(&self) -> Option<Pos> {
+        match self {
+            Expr::New(.., pos)
+            | Expr::VarAccess(.., pos)
+            | Expr::VarRef(.., pos)
+            | Expr::StringLiteral(.., pos)
+            | Expr::IntegerLiteral(.., pos)
+            | Expr::FloatLiteral(.., pos)
+            | Expr::BinaryOp(.., pos)
+            | Expr::MethodCall(.., pos)
+            | Expr::Match(.., pos) => Some(*pos),
+            Expr::Not(e) | Expr::Minus(e) => e.pos(),
+            Expr::BlockRef(block) => block.return_expr.pos(),
+            _ => None,
+        }
+    }
+
     /// True if the evaluation cannot modify any variable
     pub fn has_no_side_effect(&self) -> bool {
         match self {
             Expr::True | Expr::False | Expr::Unit | Expr::Null | Expr::This | Expr::Super => true,
-            Expr::StringLiteral(_) | Expr::IntegerLiteral(_) | Expr::FloatLiteral(_) => true,
-            Expr::VarRef(_) => true,
-            Expr::VarAccess(e, _) | Expr::Not(e) | Expr::Minus(e) => e.has_no_side_effect(),
-            Expr::BinaryOp(left, op, right) => {
+            Expr::StringLiteral(..) | Expr::IntegerLiteral(..) | Expr::FloatLiteral(..) => true,
+            Expr::VarRef(..) => true,
+            Expr::VarAccess(e, ..) | Expr::Not(e) | Expr::Minus(e) => e.has_no_side_effect(),
+            Expr::BinaryOp(left, op, right, _) => {
                 *op != Assign && left.has_no_side_effect() && right.has_no_side_effect()
             }
             _ => false,

@@ -32,12 +32,15 @@ fn main() {
         .join("compiler")
         .join("stdlib");
 
-    compiler::compile(
+    if let Err(error) = compiler::compile(
         src_path.as_path(),
         stdlib_path.as_path(),
         binary_path.as_path(),
         false,
-    ).expect(&format!("Cannot compile {}", test_example));
+    ) {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
 
     //let flags: u8 = virtualmachine::FLAG_ENABLE_DEBUGGER | virtualmachine::FLAG_ENABLE_TRACE;
     let flags: u8 = 0;
@@ -188,6 +191,68 @@ mod tests {
     #[test]
     fn test_strings_syntax() {
         compile_and_run("strings_syntax")
+    }
+
+    #[test]
+    fn test_branches() {
+        compile_and_run("branches")
+    }
+
+    // the expected errors are written in the source file: "// ERROR: message"
+    #[test]
+    fn test_type_errors() {
+        let source = fs::read_to_string("./resources/errors/types.cool").unwrap();
+        let expected: Vec<(usize, &str)> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(i, line)| Some((i + 1, line.split_once("// ERROR: ")?.1)))
+            .collect();
+        let errors = compile_errors("types", &source);
+        let actual: Vec<(usize, &str)> = errors
+            .iter()
+            .map(|d| (d.location.as_ref().unwrap().line, d.message.as_str()))
+            .collect();
+        for error in &actual {
+            assert!(expected.contains(error), "unexpected error: {error:?}");
+        }
+        for error in &expected {
+            assert!(actual.contains(error), "missing error: {error:?}");
+        }
+        assert_eq!(actual, expected); // same order, no duplicate
+    }
+
+    #[test]
+    fn test_program_errors() {
+        for (name, source, line, message) in [
+            ("no_main", "class A() {}", None, "the program has no 'Main' class"),
+            ("variable", "class Main() { { foo; }; }", Some(1), "cannot find variable 'foo'"),
+            ("main_args", "class Main(var a: Int) {}", Some(1), "class 'Main' cannot have arguments"),
+            ("duplicate", "class Main() {}\nclass Main() {}", Some(2), "class 'Main' is already defined"),
+            ("reserved", "class Main() {}\nclass Int() {}", Some(2), "'Int' is a reserved type name"),
+            ("parent", "class Main() extends B() {}", Some(1), "cannot find parent class 'B'"),
+            ("parent_type", "class Main() extends String() {}", Some(1), "cannot extend type 'String'"),
+            ("itself", "class Main() extends Main() {}", Some(1), "class 'Main' extends itself"),
+            ("syntax", "class Main() {\n  { 1 + ; };\n}", Some(2), "a value is expected here"),
+        ] {
+            let errors = compile_errors(name, source);
+            let error = errors.first().unwrap();
+            assert_eq!((error.message.as_str(), errors.len()), (message, 1));
+            assert_eq!(error.location.as_ref().map(|l| l.line), line);
+        }
+
+        let errors = compile_errors("import", "\nimport std.foo.Bar;\nclass Main() {}");
+        assert!(errors[0].message.starts_with("cannot find 'std.foo.Bar'"));
+        assert_eq!(errors[0].location.as_ref().unwrap().line, 2);
+    }
+
+    fn compile_errors(name: &str, source: &str) -> Vec<compiler::Diagnostic> {
+        let dir = Path::new("./test_results/errors");
+        fs::create_dir_all(dir).expect("Failed to create test_results directory");
+        let src_path = dir.join(name).with_extension("cool");
+        fs::write(&src_path, source).unwrap();
+        compiler::compile(&src_path, Path::new("../compiler/stdlib/"), &dir.join(name), false)
+            .expect_err("The compilation must fail")
+            .diagnostics
     }
 
     #[test]

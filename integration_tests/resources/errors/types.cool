@@ -1,0 +1,118 @@
+import std.collection.Array;
+import std.collection.List;
+
+// Each line with an error ends with the expected message, all the other lines must be valid
+
+class Animal(var name: String) {
+    var age: Int = "old"; // ERROR: variable 'age': expected 'Int', found 'String'
+    virtual def speak(times: Int): String = "...";
+    private def secret(): Int = 42;
+}
+
+class Dog(var tail: Bool) extends Animal("dog") {
+    def speak(times: Int): String = "woof";
+    def reveal(): Int = secret(); // ERROR: method 'secret' is private in class 'Animal'
+}
+
+class Cat() extends Animal(9) { // ERROR: argument 'name' of constructor of 'Animal': expected 'String', found 'Int'
+    def speak(): String = "meow"; // ERROR: method 'speak' must have the same argument and return types as the virtual method of class 'Animal'
+}
+
+class Bird(var name: Int) extends Animal("bird") { // ERROR: field 'name' is inherited with type 'String', it cannot be declared again with type 'Int'
+}
+
+class Main() {
+    var a: Int = 1;
+    var a: Int = 2; // ERROR: field 'a' is already declared
+
+    def declarations(x: Foo): Unit = { // ERROR: cannot find type 'Foo' (is an import missing?)
+        x.anything().works;
+        var s: Int = "hello"; // ERROR: variable 's': expected 'Int', found 'String'
+        var s: Int = 1; // ERROR: variable 's' is already declared in this block
+        { var s: String = "shadowing is allowed"; };
+        var b: Bar = null; // ERROR: cannot find type 'Bar' (is an import missing?)
+        var u: Unit = 1; // ERROR: type 'Unit' can only be returned by a method
+        var n: Int = null; // ERROR: variable 'n': expected 'Int', found 'Null'
+        var v: Int = out_nl(); // ERROR: a value is expected here
+    };
+    def duplicate(x: Int, x: Int): Unit = {}; // ERROR: argument 'x' is already declared
+    def declarations(): Unit = {}; // ERROR: method 'declarations' is already defined
+    def unknown_syscall(): Int = syscall; // ERROR: unknown system call 'Main::unknown_syscall'
+
+    def names(dog: Dog): Unit = {
+        out_int(foo); // ERROR: cannot find variable 'foo'
+        foo(); // ERROR: class 'Main' has no method 'foo'
+        dog.foo(); // ERROR: class 'Dog' has no method 'foo'
+        dog.size = 1; // ERROR: class 'Dog' has no field 'size'
+        a.size(); // ERROR: type 'Int' has no method 'size'
+        new Foo(1); // ERROR: cannot find class 'Foo' (is an import missing?)
+        new Any(); // ERROR: type 'Any' cannot be instantiated
+        new Main(); // ERROR: type 'Main' cannot be instantiated
+        dog.secret(); // ERROR: method 'secret' is private in class 'Animal'
+        1 = 2; // ERROR: only a variable or a field can be assigned
+        a = "1"; // ERROR: variable 'a': expected 'Int', found 'String'
+        dog.tail = 1; // ERROR: field 'tail': expected 'Bool', found 'Int'
+    };
+
+    def calls(dog: Dog): Unit = {
+        dog.speak(); // ERROR: method 'speak' expects 1 argument, found 0
+        dog.speak("2"); // ERROR: argument 'times' of method 'speak': expected 'Int', found 'String'
+        new Dog(); // ERROR: constructor of 'Dog' expects 1 argument, found 0
+        new Dog("long"); // ERROR: argument 'tail' of constructor of 'Dog': expected 'Bool', found 'String'
+        out_string(3); // ERROR: argument 's' of method 'out_string': expected 'String', found 'Int'
+        // only one error, even if the unknown value is used elsewhere
+        out_int(1 + foo() * 2); // ERROR: class 'Main' has no method 'foo'
+    };
+
+    def operators(list: List, x: Int, f: Float, b: Bool, s: String): Unit = {
+        x + s; // ERROR: operator '+' cannot be applied to 'Int' and 'String'
+        x + list.get(0); // ERROR: operator '+' cannot be applied to 'Int' and 'Any' (assign the 'Any' value to a variable with the right type first)
+        x & f; // ERROR: operator '&' cannot be applied to 'Int' and 'Float'
+        x && b; // ERROR: operator '&&' cannot be applied to 'Int' and 'Bool'
+        x == b; // ERROR: operator '==' cannot be applied to 'Int' and 'Bool'
+        s < s; // ERROR: operator '<' cannot be applied to 'String' and 'String'
+        !f; // ERROR: operator '!' cannot be applied to 'Float'
+        -b; // ERROR: operator '-' cannot be applied to 'Bool'
+        x + f * 2 - 1 < x && b || s == null && list != null;
+    };
+
+    def conditions(x: Int): Unit = {
+        if (x) {}; // ERROR: condition: expected 'Bool', found 'Int'
+        if (5) {} else {}; // ERROR: condition: expected 'Bool', found 'Int'
+        while ("a") {}; // ERROR: condition: expected 'Bool', found 'String'
+    };
+
+    def no_value(): Int = { 1; }; // ERROR: return value of method 'no_value': expected 'Int', found no value (the last expression must not be followed by ';')
+    def bad_value(): Int = {
+        var s: String = "local";
+        s // ERROR: return value of method 'bad_value': expected 'Int', found 'String'
+    };
+    def half_value(b: Bool): Int = if (b) 1; // ERROR: return value of method 'half_value': expected 'Int', found no value
+    def branches(b: Bool): Int = if (b) 1 else 2;
+    def parent_of_branches(b: Bool): Animal = if (b) new Dog(true) else new Cat();
+    def ignored_value(): Unit = 42;
+
+    def matches(animal: Animal, x: Int): Unit = {
+        var dog: Dog = animal; // ERROR: variable 'dog': expected 'Dog', found 'Animal' (use 'match' to convert a 'Animal' to a 'Dog')
+        animal match {
+            case d: Dog => dog = d
+            case l: List => {} // ERROR: a 'Animal' can never match type 'List'
+            case s: String => {} // ERROR: cannot match on type 'String'
+            case o: Foo => {} // ERROR: cannot find type 'Foo' (is an import missing?)
+            case null => d // ERROR: cannot find variable 'd'
+        };
+        x match { case o: Any => 1 }; // ERROR: cannot use 'match' on a value of type 'Int'
+        var n: Int = animal match { // ERROR: variable 'n': expected 'Int', found 'String'
+            case d: Dog => "a"
+            case null => "b"
+        };
+    };
+
+    def any_is_accepted(array: Array): Unit = {
+        var i: Int = array.get(0);
+        var s: String = array.get(1);
+        array.put(2, 1.5);
+        out_int(array.get(3));
+        if (array.get(4)) {};
+    };
+}

@@ -2,7 +2,7 @@
 //! Code generation: from AST to Bytecode
 //!
 use crate::ast::{Block, Class, Expr, MatchPattern, Method, Op, Program, Statement};
-use crate::bytecode::DataValue::{DataPtr, Skip, TextPtr};
+use crate::bytecode::DataValue::{Skip, TextPtr};
 use crate::bytecode::OpCode::{
     Add, And, Call, Cmp, Cvti2f, Div, DynamicCall, FAdd, FCmp, FDiv, FMul, FSub, Je, Jg, Jge, Jl,
     Jle, Jmp, Jne, Mov, Mul, Not, Or, Pop, Push, Ret, SetE, SetG, SetGe, SetL, SetLe, SetNe, Shl,
@@ -12,7 +12,6 @@ use crate::bytecode::Operand::{
     BoolCondition, DataAddress, ImmediateFloatValue, ImmediateValue, MemoryAtRegister,
     MemoryAtRegisterOffset, RegisterValue, ThisFieldOffset,
 };
-use crate::bytecode::Register;
 use crate::bytecode::Register::{CR, SB, SP};
 use crate::bytecode::{Bytecode, DataValue, Label, Operand};
 use crate::inference::Inference;
@@ -200,12 +199,7 @@ impl CodeGen<'_> {
         Some(self.gen_conversion(location, expr, expected_type, bytecode, scope))
     }
 
-    fn gen_local_var_decl(
-        &mut self,
-        var_name: &str,
-        var_type: &str,
-        scope: &mut Scope,
-    ) -> Operand {
+    fn gen_local_var_decl(&mut self, var_name: &str, var_type: &str, scope: &mut Scope) -> Operand {
         // the stack itself is reserved at the beginning of the method
         let offset = scope.alloc_stack(WORD_SIZE as i16);
         let location = MemoryAtRegisterOffset(SB, offset);
@@ -233,10 +227,8 @@ impl CodeGen<'_> {
         scope.push_scope();
         for stmt in &block.stmts {
             match stmt {
-                Statement::VarDeclStmt(var_name, var_type, expr) => {
-                    let src_location = self
-                        .gen_expr_as(expr, var_type, bytecode, scope)
-                        .unwrap();
+                Statement::VarDeclStmt(var_name, var_type, expr, _) => {
+                    let src_location = self.gen_expr_as(expr, var_type, bytecode, scope).unwrap();
                     let dst_location = self.gen_local_var_decl(var_name, var_type, scope);
                     self.gen_var_assign(src_location, dst_location.clone(), bytecode);
                 }
@@ -320,7 +312,13 @@ impl CodeGen<'_> {
         bytecode: &mut Bytecode,
         scope: &mut Scope,
     ) -> Option<Operand> {
-        let mut result_register: Option<Register> = None;
+        let inference = Inference::new(self.program, scope);
+        let result_type = self.program.common_type(
+            &inference.infer_static_type(then_expr),
+            &inference.infer_static_type(else_expr),
+        );
+        let result =
+            (result_type != UNIT_TYPE).then(|| RegisterValue(scope.alloc_virtual_register()));
         let label_then = scope.gen_label("if_then");
         let label_end = scope.gen_label("if_end");
 
@@ -328,35 +326,22 @@ impl CodeGen<'_> {
         self.gen_conditional_jump(cond, label_then.clone(), false, bytecode, scope);
 
         // else block
-        let else_location = self.gen_expr(else_expr, false, bytecode, scope);
-        if else_location.is_some() {
-            let reg = scope.alloc_virtual_register();
-            result_register = Some(reg.clone());
-            bytecode.emit(Mov(RegisterValue(reg), else_location.unwrap()), None);
+        let else_location = self.gen_expr_as(else_expr, &result_type, bytecode, scope);
+        if let (Some(result), Some(location)) = (&result, else_location) {
+            bytecode.emit(Mov(result.clone(), location), None);
         }
         bytecode.emit(Jmp(label_end.clone()), None);
 
         // then block
         bytecode.set_label_next(label_then);
-        let then_location = self.gen_expr(then_expr, false, bytecode, scope);
-        if then_location.is_some() {
-            match &result_register {
-                Some(reg) => {
-                    bytecode.emit(
-                        Mov(RegisterValue(reg.clone()), then_location.unwrap()),
-                        None,
-                    );
-                }
-                None => panic!("If-else is not consistent"),
-            }
+        let then_location = self.gen_expr_as(then_expr, &result_type, bytecode, scope);
+        if let (Some(result), Some(location)) = (&result, then_location) {
+            bytecode.emit(Mov(result.clone(), location), None);
         }
 
         // if end
         bytecode.set_label_next(label_end);
-        match result_register {
-            Some(reg) => Some(RegisterValue(reg)),
-            None => None,
-        }
+        result
     }
 
     fn gen_if_without_else(
@@ -501,13 +486,13 @@ impl CodeGen<'_> {
             Expr::True => Some(ImmediateValue(1)),
             Expr::False | Expr::Null => Some(ImmediateValue(0)),
             Expr::Unit => None,
-            Expr::IntegerLiteral(i) => Some(ImmediateValue(*i)),
-            Expr::FloatLiteral(f) => Some(ImmediateFloatValue(f32::to_bits(*f))),
-            Expr::StringLiteral(string_value) => {
+            Expr::IntegerLiteral(i, _) => Some(ImmediateValue(*i)),
+            Expr::FloatLiteral(f, _) => Some(ImmediateFloatValue(f32::to_bits(*f))),
+            Expr::StringLiteral(string_value, _) => {
                 let label = scope.gen_label("str");
                 Some(bytecode.emit_data(label, DataValue::Ascii(string_value.clone())))
             }
-            Expr::New(class_type, args) => {
+            Expr::New(class_type, args, _) => {
                 // alloc memory on heap using syscall
                 let size = sizeof_class_object(class_type, self.program);
                 bytecode.emit(Push(ImmediateValue(size)), Some("push object size"));
@@ -538,7 +523,7 @@ impl CodeGen<'_> {
                     scope,
                 )
             }
-            Expr::MethodCall(receiver, method_name, args) => {
+            Expr::MethodCall(receiver, method_name, args, _) => {
                 let location = self
                     .gen_expr(receiver, false, bytecode, scope)
                     .expect("Cannot call method on NULL");
@@ -562,11 +547,11 @@ impl CodeGen<'_> {
                     scope,
                 )
             }
-            Expr::VarRef(var_name) => match scope.lookup(var_name) {
+            Expr::VarRef(var_name, _) => match scope.lookup(var_name) {
                 Some(var) => Some(var.location.clone()),
                 None => panic!("Cannot find variable {var_name}"),
             },
-            Expr::VarAccess(receiver, var_name) => {
+            Expr::VarAccess(receiver, var_name, _) => {
                 let receiver_location = self
                     .gen_expr(receiver, false, bytecode, scope)
                     .expect("Cannot get attribute on NULL");
@@ -590,7 +575,7 @@ impl CodeGen<'_> {
                 None => panic!("Cannot find 'this' variable"),
             },
             Expr::BlockRef(block) => self.gen_block(block, bytecode, scope),
-            Expr::BinaryOp(dst_expr, Op::Assign, src_expr) => {
+            Expr::BinaryOp(dst_expr, Op::Assign, src_expr, _) => {
                 let dst_type = Inference::new(self.program, scope).infer_static_type(dst_expr);
                 let src_location = self
                     .gen_expr_as(src_expr, &dst_type, bytecode, scope)
@@ -600,7 +585,7 @@ impl CodeGen<'_> {
                 Some(dst_location)
             }
             // a && b => eval a then b if a is truthy, if a is falsy skip b eval
-            Expr::BinaryOp(left_expr, Op::And, right_expr) => Some(self.gen_logical_and_or(
+            Expr::BinaryOp(left_expr, Op::And, right_expr, _) => Some(self.gen_logical_and_or(
                 left_expr,
                 right_expr,
                 true,
@@ -609,7 +594,7 @@ impl CodeGen<'_> {
                 scope,
             )),
             // a || b => eval a then b if a is falsy, if a is truthy skip b eval
-            Expr::BinaryOp(left_expr, Op::Or, right_expr) => Some(self.gen_logical_and_or(
+            Expr::BinaryOp(left_expr, Op::Or, right_expr, _) => Some(self.gen_logical_and_or(
                 left_expr,
                 right_expr,
                 false,
@@ -617,7 +602,7 @@ impl CodeGen<'_> {
                 bytecode,
                 scope,
             )),
-            Expr::BinaryOp(left_expr, operator, right_expr) => {
+            Expr::BinaryOp(left_expr, operator, right_expr, _) => {
                 let mut left_location = self.gen_expr(left_expr, false, bytecode, scope).unwrap();
                 if left_location.is_memory_access() && !right_expr.has_no_side_effect() {
                     // the right expression may modify the left variable: read it before
@@ -719,10 +704,8 @@ impl CodeGen<'_> {
                         if is_int {
                             bytecode.emit(Not(result.clone()), Some("bitwise not"));
                         } else {
-                            bytecode.emit(
-                                Xor(result.clone(), ImmediateValue(1)),
-                                Some("logical not"),
-                            );
+                            bytecode
+                                .emit(Xor(result.clone(), ImmediateValue(1)), Some("logical not"));
                         }
                         Some(result)
                     }
@@ -765,7 +748,7 @@ impl CodeGen<'_> {
                 );
                 Some(RegisterValue(CR))
             }
-            Expr::Match(cond_expr, cases) => {
+            Expr::Match(cond_expr, cases, _) => {
                 let cond_operand = self
                     .gen_expr(cond_expr, false, bytecode, scope)
                     .expect("Match expression must return a value");
@@ -826,7 +809,9 @@ impl CodeGen<'_> {
                 bytecode.emit(Syscall(syscall_number("System::exit")), None);
 
                 // case blocks
-                let mut result_register: Option<Register> = None;
+                let result_type = Inference::new(self.program, scope).infer_static_type(expr);
+                let result = (result_type != UNIT_TYPE)
+                    .then(|| RegisterValue(scope.alloc_virtual_register()));
                 for (idx, case) in cases.iter().enumerate() {
                     let label = case_labels.get(idx).unwrap();
                     bytecode.set_label_next(label.clone());
@@ -837,7 +822,8 @@ impl CodeGen<'_> {
                         }
                         _ => {}
                     }
-                    let case_location = self.gen_block(&case.block, bytecode, scope);
+                    let case_expr = Expr::BlockRef(case.block.clone());
+                    let case_location = self.gen_expr_as(&case_expr, &result_type, bytecode, scope);
                     match &case.pattern {
                         MatchPattern::TypePattern(_, _) => {
                             scope.pop_scope(true);
@@ -845,22 +831,13 @@ impl CodeGen<'_> {
                         _ => {}
                     }
                     // case return value
-                    if case_location.is_some() {
-                        if result_register.is_none() {
-                            result_register = Some(scope.alloc_virtual_register());
-                        }
-                        bytecode.emit(
-                            Mov(
-                                RegisterValue(result_register.clone().unwrap()),
-                                case_location.unwrap(),
-                            ),
-                            None,
-                        );
+                    if let (Some(result), Some(location)) = (&result, case_location) {
+                        bytecode.emit(Mov(result.clone(), location), None);
                     }
                     bytecode.emit(Jmp(label_match_end.clone()), None);
                 }
                 bytecode.set_label_next(label_match_end);
-                result_register.map(|r| RegisterValue(r))
+                result
             }
         }
     }
@@ -898,17 +875,21 @@ impl CodeGen<'_> {
         // special case for the main object, it is allocated statically on data section
         if is_entry_routine {
             let size = sizeof_class_object(&class_type, self.program);
-            let object = bytecode.emit_data(
-                Label::from("main_obj"),
-                DataPtr(Scope::gen_class_label(MAIN_CLASS, VTABLE_NAME)),
-            );
-            let remaining = size - OBJECT_HEADER_SIZE as i32;
-            if remaining > 0 {
-                bytecode.emit_data(Label::from(""), Skip(remaining as u32));
-            }
+            let object = bytecode.emit_data(Label::from("main_obj"), Skip(size as u32));
             bytecode.emit(
-                Mov(MemoryAtRegister(SB), object),
+                Mov(RegisterValue(CR), object),
+                Some("load main object address"),
+            );
+            bytecode.emit(
+                Mov(MemoryAtRegister(SB), RegisterValue(CR)),
                 Some("store 'this' main object at [sb]"),
+            );
+            bytecode.emit(
+                Mov(
+                    MemoryAtRegister(CR),
+                    DataAddress(Scope::gen_class_label(MAIN_CLASS, VTABLE_NAME)),
+                ),
+                Some("write object vtable pointer"),
             );
             bytecode.emit(
                 Sub(RegisterValue(SP), ImmediateValue(4)),

@@ -76,25 +76,29 @@ pub const SYSCALL_ABORT: u8 = 21;
 pub const SYSCALL_BREAKPOINT: u8 = 22;
 pub const SYSCALL_CANVAS_INIT: u8 = 23;
 
-pub fn syscall_number(syscall_name: &str) -> u8 {
+pub fn find_syscall(syscall_name: &str) -> Option<u8> {
     match syscall_name {
-        "System::exit" => SYSCALL_SYSTEM_EXIT,
-        "String::length" => SYSCALL_STRING_LEN,
-        "String::substring" => SYSCALL_STRING_SUBSTRING,
-        "String::equals" => SYSCALL_STRING_EQUALS,
-        "Array::alloc" => SYSCALL_ARRAY_ALLOC,
-        "Array::get" => SYSCALL_ARRAY_GET,
-        "Array::put" => SYSCALL_ARRAY_PUT,
-        "Any::in_string" => SYSCALL_IO_IN_STRING,
-        "Any::out_string" => SYSCALL_IO_OUT_STRING,
-        "Any::out_int" => SYSCALL_IO_OUT_INT,
-        "Any::out_float" => SYSCALL_IO_OUT_FLOAT,
-        "Any::out_nl" => SYSCALL_IO_OUT_NL,
-        "Any::abort" => SYSCALL_ABORT,
-        "Any::breakpoint" => SYSCALL_BREAKPOINT,
-        "Canvas::init" => SYSCALL_CANVAS_INIT,
-        _ => panic!("Unsupported syscall {syscall_name}"),
+        "System::exit" => Some(SYSCALL_SYSTEM_EXIT),
+        "String::length" => Some(SYSCALL_STRING_LEN),
+        "String::substring" => Some(SYSCALL_STRING_SUBSTRING),
+        "String::equals" => Some(SYSCALL_STRING_EQUALS),
+        "Array::alloc" => Some(SYSCALL_ARRAY_ALLOC),
+        "Array::get" => Some(SYSCALL_ARRAY_GET),
+        "Array::put" => Some(SYSCALL_ARRAY_PUT),
+        "Any::in_string" => Some(SYSCALL_IO_IN_STRING),
+        "Any::out_string" => Some(SYSCALL_IO_OUT_STRING),
+        "Any::out_int" => Some(SYSCALL_IO_OUT_INT),
+        "Any::out_float" => Some(SYSCALL_IO_OUT_FLOAT),
+        "Any::out_nl" => Some(SYSCALL_IO_OUT_NL),
+        "Any::abort" => Some(SYSCALL_ABORT),
+        "Any::breakpoint" => Some(SYSCALL_BREAKPOINT),
+        "Canvas::init" => Some(SYSCALL_CANVAS_INIT),
+        _ => None,
     }
+}
+
+pub fn syscall_number(syscall_name: &str) -> u8 {
+    find_syscall(syscall_name).unwrap_or_else(|| panic!("Unsupported syscall {syscall_name}"))
 }
 
 /*

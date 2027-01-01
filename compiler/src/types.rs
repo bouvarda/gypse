@@ -7,6 +7,7 @@ pub const STDLIB_IMPLICIT_IMPORTS: [&str; 2] = [ANY_TYPE, STRING_TYPE];
 pub const ANY_TYPE: &str = "Any";
 pub const UNIT_TYPE: &str = "Unit";
 pub const NULL_TYPE: &str = "Null";
+pub const UNKNOWN_TYPE: &str = "?"; // type of an invalid expression, only used by the type checker
 
 pub const INT_TYPE: &str = "Int";
 pub const FLOAT_TYPE: &str = "Float";

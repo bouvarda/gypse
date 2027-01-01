@@ -50,9 +50,22 @@ pub struct LinearScanAllocator {
 
 fn operands_mut(op_code: &mut OpCode) -> Vec<&mut Operand> {
     match op_code {
-        Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Cmp(a, b) | FAdd(a, b) | FSub(a, b)
-        | FMul(a, b) | FDiv(a, b) | FCmp(a, b) | And(a, b) | Or(a, b) | Xor(a, b) | Shl(a, b)
-        | Shr(a, b) | Mov(a, b) => vec![a, b],
+        Add(a, b)
+        | Sub(a, b)
+        | Mul(a, b)
+        | Div(a, b)
+        | Cmp(a, b)
+        | FAdd(a, b)
+        | FSub(a, b)
+        | FMul(a, b)
+        | FDiv(a, b)
+        | FCmp(a, b)
+        | And(a, b)
+        | Or(a, b)
+        | Xor(a, b)
+        | Shl(a, b)
+        | Shr(a, b)
+        | Mov(a, b) => vec![a, b],
         Cvti2f(a) | Not(a) | SetG(a) | SetGe(a) | SetL(a) | SetLe(a) | SetE(a) | SetNe(a)
         | Push(a) | Pop(a) | DynamicCall(a) => vec![a],
         _ => vec![],

@@ -1,0 +1,27 @@
+class Main() {
+    def print(f: Float): Unit = {
+        out_float(f, 1);
+        out_nl();
+    };
+    {
+        // the branches are converted to their common type
+        var yes: Bool = true;
+        var no: Bool = false;
+        print(if (yes) 1 else 2.5);
+        print(if (no) 1 else 2.5);
+        print((if (yes) 3 else 2.5) * 2);
+        var any: Any = this;
+        print(any match { case null => 0.5 case m: Main => 4 });
+        print(any match { case m: Main => 5 case null => 0.5 });
+
+        // only one branch has a value: it is ignored
+        if (yes) 1 else {};
+        if (yes) {} else 1;
+        any match { case m: Main => {} case null => 1 };
+
+        var i: Int = 1;
+        var j: Int = 2;
+        i = j = 3;
+        out_int(i + j);
+    };
+}

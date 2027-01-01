@@ -1,5 +1,5 @@
 use crate::ast::Statement::{ExprStmt, VarDeclStmt};
-use crate::ast::{Block, Expr, MatchPattern, Method, Op, Program};
+use crate::ast::{Block, Expr, MatchPattern, Method, Program};
 use common::{OBJECT_HEADER_SIZE, WORD_SIZE};
 
 pub fn sizeof_class_object(class_type: &str, program: &Program) -> i32 {
@@ -77,7 +77,7 @@ fn print_expr(out: &mut String, expr: &Expr) {
         Expr::Null => out.push_str("null"),
         Expr::This => out.push_str("this"),
         Expr::Super => out.push_str("super"),
-        Expr::New(cls, args) => {
+        Expr::New(cls, args, _) => {
             out.push_str("new ");
             print_type(out, cls);
             out.push_str("(");
@@ -87,19 +87,19 @@ fn print_expr(out: &mut String, expr: &Expr) {
             }
             out.push_str(")");
         }
-        Expr::VarAccess(left, name) => {
+        Expr::VarAccess(left, name, _) => {
             print_expr(out, left);
             out.push('.');
             out.push_str(name);
         }
-        Expr::VarRef(name) => out.push_str(name),
-        Expr::StringLiteral(s) => {
+        Expr::VarRef(name, _) => out.push_str(name),
+        Expr::StringLiteral(s, _) => {
             out.push_str("\"");
             out.push_str(s);
             out.push_str("\"");
         }
-        Expr::IntegerLiteral(i) => out.push_str(i.to_string().as_str()),
-        Expr::FloatLiteral(f) => out.push_str(f.to_string().as_str()),
+        Expr::IntegerLiteral(i, _) => out.push_str(i.to_string().as_str()),
+        Expr::FloatLiteral(f, _) => out.push_str(f.to_string().as_str()),
         Expr::Not(e) => {
             out.push_str("!");
             print_expr(out, e);
@@ -134,31 +134,12 @@ fn print_expr(out: &mut String, expr: &Expr) {
         Expr::BlockRef(block) => {
             print_block(out, block);
         }
-        Expr::BinaryOp(left, op, right) => {
+        Expr::BinaryOp(left, op, right, _) => {
             print_expr(out, left);
-            match op {
-                Op::Add => out.push_str(" + "),
-                Op::Sub => out.push_str(" - "),
-                Op::Mul => out.push_str(" * "),
-                Op::Div => out.push_str(" / "),
-                Op::Gt => out.push_str(" > "),
-                Op::Ge => out.push_str(" >= "),
-                Op::Lt => out.push_str(" < "),
-                Op::Le => out.push_str(" <= "),
-                Op::Eq => out.push_str(" == "),
-                Op::Ne => out.push_str(" != "),
-                Op::Assign => out.push_str(" = "),
-                Op::And => out.push_str(" && "),
-                Op::Or => out.push_str(" || "),
-                Op::BitwiseAnd => out.push_str(" & "),
-                Op::BitwiseOr => out.push_str(" | "),
-                Op::BitwiseXOr => out.push_str(" ^ "),
-                Op::LeftShift => out.push_str(" << "),
-                Op::RightShift => out.push_str(" >> "),
-            }
+            out.push_str(&format!(" {} ", op.symbol()));
             print_expr(out, right);
         }
-        Expr::MethodCall(left, name, args) => {
+        Expr::MethodCall(left, name, args, _) => {
             print_expr(out, left);
             out.push_str(".");
             out.push_str(name);
@@ -169,7 +150,7 @@ fn print_expr(out: &mut String, expr: &Expr) {
             }
             out.push_str(")");
         }
-        Expr::Match(left, cases) => {
+        Expr::Match(left, cases, _) => {
             print_expr(out, left);
             out.push_str(" match {\n");
             for c in cases {
@@ -198,7 +179,7 @@ fn print_block(out: &mut String, block: &Block) {
     out.push_str("{");
     for stmt in &block.stmts {
         match stmt {
-            VarDeclStmt(name, datatype, expr) => {
+            VarDeclStmt(name, datatype, expr, _) => {
                 out.push_str("var ");
                 out.push_str(name.as_str());
                 out.push_str(": ");
