@@ -1,8 +1,11 @@
 use std::io::{BufRead, Write};
 use std::mem::size_of;
+use std::sync::{Arc, Mutex};
 use common::{ExecutableHeader, EXEC_DEBUG_FLAG, EXEC_MAGIC, EXEC_VERSION};
+use crate::clock::Clock;
 use crate::debugger::Debugger;
 use crate::heap::Heap;
+use crate::input::InputState;
 use crate::memory::PhysicalMemory;
 use crate::paging::Paging;
 use crate::utils::Interruption;
@@ -38,11 +41,13 @@ pub struct Process {
 
     pub stdin: Box<dyn BufRead>,
     pub stdout: Box<dyn Write>,
+    pub input: Arc<Mutex<InputState>>, // shared with the window
+    pub clock: Clock,
     pub debugger: Debugger,
 }
 
 impl Process {
-    pub fn new(stdin: Box<dyn BufRead>, stdout: Box<dyn Write>, vm_flags: u8) -> Process {
+    pub fn new(stdin: Box<dyn BufRead>, stdout: Box<dyn Write>, clock: Clock, vm_flags: u8) -> Process {
         Process {
             methods: vec![],
             state: ProcessState::CREATED,
@@ -55,6 +60,8 @@ impl Process {
             debug_segment_addr: None,
             stdin,
             stdout,
+            input: Arc::new(Mutex::new(InputState::default())),
+            clock,
             debugger: Debugger::new(vm_flags),
         }
     }

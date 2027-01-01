@@ -1,0 +1,60 @@
+import std.graphics.Canvas;
+import std.graphics.RGB;
+import std.input.Keyboard;
+import std.input.Mouse;
+import std.utils.Time;
+
+// Display the changes of the keyboard and the mouse, until the window is closed
+class Main() {
+    def print(name: String, value: Int): Unit = {
+        out_string(name);
+        out_string(" ");
+        out_int(value);
+        out_nl();
+    };
+
+    {
+        var time: Time = new Time();
+        var keyboard: Keyboard = new Keyboard();
+        var mouse: Mouse = new Mouse();
+        var canvas: Canvas = new Canvas(40, 30);
+        var was_shift: Bool = false;
+        var was_right: Bool = false;
+        var mouse_x: Int = 0;
+        var mouse_y: Int = 0;
+
+        // partially outside of the canvas
+        canvas.fill_rect(0 - 5, 0 - 5, 10, 10, new RGB(255, 0, 0));
+        canvas.fill_rect(35, 25, 10, 10, new RGB(0, 0, 255));
+        canvas.fill_rect(50, 50, 10, 10, new RGB(0, 255, 0));
+
+        while (canvas.is_open()) {
+            var key: Int = keyboard.next_key();
+            while (key != 0) {
+                print("key", key);
+                if (key == keyboard.LEFT) { out_string("left\n"); };
+                key = keyboard.next_key();
+            };
+            var is_shift: Bool = keyboard.is_down(keyboard.SHIFT);
+            if (is_shift != was_shift) {
+                was_shift = is_shift;
+                print(if (is_shift) "shift down" else "shift up", time.now());
+            };
+            if (mouse.x() != mouse_x || mouse.y() != mouse_y) {
+                mouse_x = mouse.x();
+                mouse_y = mouse.y();
+                print("x", mouse_x);
+                print("y", mouse_y);
+            };
+            if (mouse.was_clicked(mouse.LEFT)) { out_string("left click\n"); };
+            var is_right: Bool = mouse.is_down(mouse.RIGHT);
+            if (is_right != was_right) {
+                was_right = is_right;
+                print(if (is_right) "right down" else "right up", time.now());
+            };
+            time.sleep(10);
+        };
+        time.sleep(0 - 1);
+        print("closed", time.now());
+    };
+}

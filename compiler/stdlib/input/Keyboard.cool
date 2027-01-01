@@ -1,0 +1,22 @@
+
+// The code of a letter (uppercase) or a digit is its ASCII code (ex: 65 for A).
+// On Windows, a letter is found by its position on a US keyboard (ex: W is the Z key in AZERTY).
+// Escape is not available: it closes the window.
+class Keyboard() {
+    var BACKSPACE: Int = 8;
+    var TAB: Int = 9;
+    var ENTER: Int = 13;
+    var SHIFT: Int = 16;
+    var CTRL: Int = 17;
+    var SPACE: Int = 32;
+    var LEFT: Int = 37;
+    var UP: Int = 38;
+    var RIGHT: Int = 39;
+    var DOWN: Int = 40;
+
+    // true while the key is held
+    def is_down(key: Int): Bool = syscall;
+
+    // the keys pressed since the last call, one by one in the same order, then 0
+    def next_key(): Int = syscall;
+}

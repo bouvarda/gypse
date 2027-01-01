@@ -75,6 +75,16 @@ pub const SYSCALL_IO_OUT_NL: u8 = 20;
 pub const SYSCALL_ABORT: u8 = 21;
 pub const SYSCALL_BREAKPOINT: u8 = 22;
 pub const SYSCALL_CANVAS_INIT: u8 = 23;
+pub const SYSCALL_CANVAS_IS_OPEN: u8 = 24;
+pub const SYSCALL_KEYBOARD_IS_DOWN: u8 = 25;
+pub const SYSCALL_KEYBOARD_NEXT_KEY: u8 = 26;
+pub const SYSCALL_MOUSE_X: u8 = 27;
+pub const SYSCALL_MOUSE_Y: u8 = 28;
+pub const SYSCALL_MOUSE_IS_DOWN: u8 = 29;
+pub const SYSCALL_MOUSE_WAS_CLICKED: u8 = 30;
+pub const SYSCALL_TIME_NOW: u8 = 31;
+pub const SYSCALL_TIME_SLEEP: u8 = 32;
+pub const SYSCALL_ARRAY_FILL: u8 = 33;
 
 pub fn find_syscall(syscall_name: &str) -> Option<u8> {
     match syscall_name {
@@ -85,6 +95,7 @@ pub fn find_syscall(syscall_name: &str) -> Option<u8> {
         "Array::alloc" => Some(SYSCALL_ARRAY_ALLOC),
         "Array::get" => Some(SYSCALL_ARRAY_GET),
         "Array::put" => Some(SYSCALL_ARRAY_PUT),
+        "Array::fill" => Some(SYSCALL_ARRAY_FILL),
         "Any::in_string" => Some(SYSCALL_IO_IN_STRING),
         "Any::out_string" => Some(SYSCALL_IO_OUT_STRING),
         "Any::out_int" => Some(SYSCALL_IO_OUT_INT),
@@ -93,6 +104,15 @@ pub fn find_syscall(syscall_name: &str) -> Option<u8> {
         "Any::abort" => Some(SYSCALL_ABORT),
         "Any::breakpoint" => Some(SYSCALL_BREAKPOINT),
         "Canvas::init" => Some(SYSCALL_CANVAS_INIT),
+        "Canvas::is_open" => Some(SYSCALL_CANVAS_IS_OPEN),
+        "Keyboard::is_down" => Some(SYSCALL_KEYBOARD_IS_DOWN),
+        "Keyboard::next_key" => Some(SYSCALL_KEYBOARD_NEXT_KEY),
+        "Mouse::x" => Some(SYSCALL_MOUSE_X),
+        "Mouse::y" => Some(SYSCALL_MOUSE_Y),
+        "Mouse::is_down" => Some(SYSCALL_MOUSE_IS_DOWN),
+        "Mouse::was_clicked" => Some(SYSCALL_MOUSE_WAS_CLICKED),
+        "Time::now" => Some(SYSCALL_TIME_NOW),
+        "Time::sleep" => Some(SYSCALL_TIME_SLEEP),
         _ => None,
     }
 }
@@ -100,6 +120,25 @@ pub fn find_syscall(syscall_name: &str) -> Option<u8> {
 pub fn syscall_number(syscall_name: &str) -> u8 {
     find_syscall(syscall_name).unwrap_or_else(|| panic!("Unsupported syscall {syscall_name}"))
 }
+
+/*
+  Key and mouse button codes, they must match Keyboard.cool and Mouse.cool.
+  The code of a letter (uppercase) or a digit is its ASCII code.
+*/
+pub const KEY_BACKSPACE: u8 = 8;
+pub const KEY_TAB: u8 = 9;
+pub const KEY_ENTER: u8 = 13;
+pub const KEY_SHIFT: u8 = 16;
+pub const KEY_CTRL: u8 = 17;
+pub const KEY_SPACE: u8 = 32;
+pub const KEY_LEFT: u8 = 37;
+pub const KEY_UP: u8 = 38;
+pub const KEY_RIGHT: u8 = 39;
+pub const KEY_DOWN: u8 = 40;
+
+pub const MOUSE_LEFT: u8 = 1;
+pub const MOUSE_RIGHT: u8 = 2;
+pub const MOUSE_MIDDLE: u8 = 3;
 
 /*
   Executable file format

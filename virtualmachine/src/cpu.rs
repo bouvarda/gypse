@@ -65,7 +65,7 @@ impl CPU {
                             process.stop();
                             break;
                         }
-                        Err(Interruption::GraphicsInit(_, _, _)) => {
+                        Err(Interruption::GraphicsInit(_, _, _) | Interruption::Sleep(_)) => {
                             process.suspend();
                             return result;
                         },

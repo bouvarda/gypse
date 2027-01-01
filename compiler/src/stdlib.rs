@@ -16,7 +16,7 @@ macro_rules! embed {
 }
 
 // A file is named after its class, with the same case
-const FILES: [(&str, &str); 9] = embed![
+const FILES: [(&str, &str); 13] = embed![
     "Any",
     "String",
     "collection/Array",
@@ -25,7 +25,11 @@ const FILES: [(&str, &str); 9] = embed![
     "collection/Tuple",
     "graphics/Canvas",
     "graphics/RGB",
+    "input/Keyboard",
+    "input/Mouse",
     "utils/ArrayUtils",
+    "utils/Random",
+    "utils/Time",
 ];
 
 fn find(path: &Path) -> Option<&'static str> {

@@ -309,6 +309,7 @@ dependencies = [
 name = "integration_tests"
 version = "0.1.0"
 dependencies = [
+ "common",
  "compiler",
  "env_logger",
  "log",

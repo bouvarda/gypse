@@ -49,6 +49,7 @@ mod tests {
     use std::fs;
     use std::fs::File;
     use std::path::Path;
+    use virtualmachine::{InputEvent, InputScript};
 
     #[test]
     fn test_arithmetic() {
@@ -301,6 +302,44 @@ mod tests {
     }
 
     #[test]
+    fn test_array_fill() {
+        compile_and_fail("array_fill", "fill(3, 6) is out of bounds (length: 5)", &["Array.fill", "Main constructor"])
+    }
+
+    #[test]
+    fn test_random() {
+        compile_and_run("random")
+    }
+
+    #[test]
+    fn test_inputs() {
+        let canvas = run_sample_with_script("inputs", "", vec![
+            (10, InputEvent::KeyDown(b'A')),
+            (10, InputEvent::KeyUp(b'A')), // too fast for "is_down", but not lost
+            (10, InputEvent::KeyDown(b'B')),
+            (10, InputEvent::KeyDown(common::KEY_LEFT)),
+            (20, InputEvent::KeyDown(common::KEY_SHIFT)),
+            (45, InputEvent::KeyUp(common::KEY_SHIFT)),
+            (60, InputEvent::MouseMove(12, 7)),
+            (60, InputEvent::MouseDown(common::MOUSE_LEFT)),
+            (60, InputEvent::MouseUp(common::MOUSE_LEFT)),
+            (70, InputEvent::MouseDown(common::MOUSE_RIGHT)),
+            (90, InputEvent::MouseUp(common::MOUSE_RIGHT)),
+            (100, InputEvent::CloseWindow),
+        ]).expect("The program has failed").unwrap();
+
+        // the rectangles are clipped
+        for (i, pixel) in canvas.pixels.iter().enumerate() {
+            let expected = match (i % 40, i / 40) {
+                (x, y) if x < 5 && y < 5 => 0xFF0000,
+                (x, y) if x >= 35 && y >= 25 => 0x0000FF,
+                _ => 0,
+            };
+            assert_eq!(*pixel, expected, "pixel {i}");
+        }
+    }
+
+    #[test]
     fn test_draw_simple() {
         let source = fs::read_to_string("./resources/draw_simple.cool").unwrap();
         let canvas = draw("draw_simple", &source);
@@ -372,6 +411,10 @@ mod tests {
     }
 
     fn run_sample(test_name: &str, input: &'static str) -> Result<(), virtualmachine::RuntimeError> {
+        run_sample_with_script(test_name, input, vec![]).map(|_| ())
+    }
+
+    fn run_sample_with_script(test_name: &str, input: &'static str, script: InputScript) -> Result<Option<virtualmachine::Screenshot>, virtualmachine::RuntimeError> {
         let debug_mode = false;
         let src_path = Path::new("./resources/").join(test_name)
             .with_extension("cool");
@@ -387,13 +430,13 @@ mod tests {
 
         let stdout_path = binary_path.with_extension("stdout.txt");
         let stdout_file = File::create(&stdout_path).expect("Cannot create stdout file");
-        let result = virtualmachine::run_headless(binary, Box::new(input.as_bytes()), Box::new(stdout_file), 0);
+        let result = virtualmachine::run_scripted(binary, Box::new(input.as_bytes()), Box::new(stdout_file), script, 0);
 
         let actual_stdout = fs::read_to_string(stdout_path).expect("Cannot read actual stdout");
         let expected_stdout = fs::read_to_string(src_path.with_extension("expected.txt"))
             .expect("Cannot read expected stdout")
             .replace("\r\n", "\n");
         assert_eq!(actual_stdout, expected_stdout);
-        result.map(|_| ())
+        result
     }
 }

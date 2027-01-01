@@ -1,0 +1,19 @@
+import std.utils.Random;
+
+class Main() {
+    {
+        var a: Random = new Random(1);
+        var b: Random = new Random(1);
+        var i: Int = 0;
+        var sum: Int = 0;
+        while (i < 1000) {
+            var value: Int = a.next(10);
+            if (value < 0 || value >= 10 || value != b.next(10)) { abort("incorrect value"); };
+            sum = sum + value;
+            i = i + 1;
+        };
+        // the average is around 4.5
+        if (sum < 4200 || sum > 4800) { abort("incorrect distribution"); };
+        out_string("ok\n");
+    };
+}

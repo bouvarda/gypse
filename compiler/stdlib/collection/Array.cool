@@ -5,4 +5,7 @@ class Array(var length: Int) {
 
     def get(i: Int): Any = syscall;
     def put(i: Int, value: Any): Unit = syscall;
+
+    // set all the elements from start (included) to end (excluded)
+    def fill(start: Int, end: Int, value: Any): Unit = syscall;
 }

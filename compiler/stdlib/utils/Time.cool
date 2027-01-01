@@ -1,0 +1,7 @@
+
+class Time() {
+    // milliseconds since the start of the program
+    def now(): Int = syscall;
+
+    def sleep(milliseconds: Int): Unit = syscall;
+}

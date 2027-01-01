@@ -1,0 +1,13 @@
+key 65
+key 66
+key 37
+left
+key 16
+shift down 20
+shift up 50
+x 12
+y 7
+left click
+right down 70
+right up 90
+closed 100

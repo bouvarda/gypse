@@ -15,4 +15,20 @@ class Canvas(var width: Int, var height: Int) {
         var idx: Int = x + (y*width);
         buffer.put(idx, color.to_int());
     };
+
+    // the part outside of the canvas is ignored
+    def fill_rect(x: Int, y: Int, w: Int, h: Int, color: RGB): Unit = {
+        var value: Int = color.to_int();
+        var left: Int = if (x < 0) 0 else x;
+        var right: Int = if (x + w > width) width else x + w;
+        var bottom: Int = if (y + h > height) height else y + h;
+        var row: Int = if (y < 0) 0 else y;
+        while (row < bottom && left < right) {
+            buffer.fill(row * width + left, row * width + right, value);
+            row = row + 1;
+        };
+    };
+
+    // false once the user has closed the window
+    def is_open(): Bool = syscall;
 }

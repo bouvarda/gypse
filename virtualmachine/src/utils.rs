@@ -9,6 +9,7 @@ pub enum Interruption {
     ProcessFault(String), // error of the program
     ProcessTermination,
     GraphicsInit(u32, u32, u32),
+    Sleep(u32), // milliseconds
     KernelPanic(String), // invalid bytecode
 }
 

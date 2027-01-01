@@ -42,6 +42,38 @@ There are different types available:
 
 A very simple standard library is provided with the compiler, it contains common data structures: array, list, hashmap, plus some helpers (ex: quicksort).
 
+### Graphics, keyboard and mouse
+
+A program opens a window by creating a `Canvas`. These classes of the standard library are enough to write a game:
+- `std.graphics.Canvas`: `put_pixel`, `fill_rect`, and `is_open`, which is false once the user has closed the window (or pressed Escape)
+- `std.input.Keyboard`: `is_down(key)` for a key being held, `next_key()` to read the pressed keys one by one (0 if there are no more)
+- `std.input.Mouse`: `x()`, `y()`, `is_down(button)`, and `was_clicked(button)` which is true once per click
+- `std.utils.Time`: `now()` and `sleep(milliseconds)`
+- `std.utils.Random`: `next(max)`
+
+```cool
+import std.graphics.Canvas;
+import std.graphics.RGB;
+import std.input.Keyboard;
+import std.utils.Time;
+
+class Main() {
+    {
+        var canvas: Canvas = new Canvas(400, 300);
+        var keyboard: Keyboard = new Keyboard();
+        var time: Time = new Time();
+        var color: RGB = new RGB(255, 200, 0);
+        var x: Int = 0;
+        while (canvas.is_open()) {
+            if (keyboard.is_down(keyboard.RIGHT)) { x = x + 1; };
+            canvas.fill_rect(x, 140, 20, 20, color);
+            time.sleep(10);
+        };
+    };
+}
+```
+The window displays the canvas 60 times per second, even in the middle of a drawing: to avoid flickering, draw only what has changed. Create the objects such as colors before the main loop, as the memory is never freed.
+
 ### Command line
 
 Install the `gypse` command with `cargo install --path cli`, or replace `gypse` by `cargo run --release -p gypse --` in the commands below. It works from any directory:
@@ -210,9 +242,14 @@ Some system calls are implemented in the virtual machine, ex:
 - Exit process, or abort it with an error message (available in Any class)
 - Array internal allocation (only in Array class)
 - String internal (only in String class)
+- Window, keyboard, mouse and time (only in Canvas, Keyboard, Mouse and Time classes)
+
+The window has its own thread, which copies the canvas from the physical memory and updates the state of the keyboard and the mouse read by the syscalls. The sleep syscall interrupts the CPU, like the creation of the canvas: the memory is not locked while the program sleeps.
+
+Without a window (for the tests), the input events come from a script and the time is virtual: it only advances when the program sleeps, so a whole game is executed immediately and always gives the same result.
 
 ### Runtime errors
-A program is stopped by an array index or a substring out of bounds, a division by zero, an exhausted heap, or a call to `abort`. The error is displayed on stderr with the methods being executed, the most recent call first:
+A program is stopped by an array index, an array range or a substring out of bounds, a division by zero, an exhausted heap, or a call to `abort`. The error is displayed on stderr with the methods being executed, the most recent call first:
 ```
 runtime error: array index 9 is out of bounds (length: 2)
   at Array.get

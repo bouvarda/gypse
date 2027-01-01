@@ -1,0 +1,16 @@
+
+class Mouse() {
+    var LEFT: Int = 1;
+    var RIGHT: Int = 2;
+    var MIDDLE: Int = 3;
+
+    // position in the canvas
+    def x(): Int = syscall;
+    def y(): Int = syscall;
+
+    // true while the button is held
+    def is_down(button: Int): Bool = syscall;
+
+    // true if the button was pressed since the last call
+    def was_clicked(button: Int): Bool = syscall;
+}

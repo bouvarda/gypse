@@ -1,0 +1,21 @@
+import std.collection.Array;
+
+class Main() {
+    def print(array: Array): Unit = {
+        var i: Int = 0;
+        while (i < array.length) {
+            out_int(array.get(i));
+            i = i + 1;
+        };
+        out_nl();
+    };
+
+    {
+        var array: Array = new Array(5);
+        array.fill(0, 5, 1);
+        array.fill(1, 3, 2);
+        array.fill(4, 4, 3); // empty
+        print(array);
+        array.fill(3, 6, 4);
+    };
+}
