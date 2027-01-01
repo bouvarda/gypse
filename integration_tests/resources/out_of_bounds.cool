@@ -1,0 +1,12 @@
+import std.collection.Array;
+
+class Main() {
+    {
+        var a: Array = new Array(2);
+        a.put(1, 7);
+        out_int(a.get(1));
+        out_nl();
+        a.put(2, 7);
+        out_string("unreachable");
+    };
+}

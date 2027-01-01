@@ -1,0 +1,66 @@
+class Main() {
+    var factor: Float = 1.5;
+    var mask: Int = 12;
+
+    def print(f: Float): Unit = {
+        out_float(f, 3);
+        out_nl();
+    };
+    def one_and_half(): Float = factor;
+    def three(): Float = 3;
+    def three_block(): Float = {
+        var i: Int = 3;
+        i
+    };
+    def check(b: Bool): Unit = {
+        if (b) { out_string("ok"); } else { out_string("WRONG"); };
+        out_nl();
+    };
+    {
+        // literals
+        print(0.05);
+        print(10.005);
+
+        // mixed Int and Float, the operands must not be swapped
+        var i: Int = 3;
+        var f: Float = 0.5;
+        print(i * f);
+        print(f * i);
+        print(i - f);
+        print(f - i);
+        print(i / f);
+        print(2 * f);
+        print(f / 2);
+
+        // mixed comparisons
+        check(f < 4);
+        check(4 > f);
+        var fifty: Float = 50.0;
+        var int_fifty: Int = 50;
+        check(fifty == int_fifty);
+        check(int_fifty >= fifty);
+
+        // Int used where a Float is expected
+        var g: Float = 7;
+        print(g);
+        g = i;
+        print(g);
+        print(i);
+        print(three());
+        print(three_block());
+
+        // fields as operands
+        print(factor * factor);
+        print(one_and_half() + factor);
+        out_int(7 & mask);
+        out_nl();
+
+        // signed integers
+        out_int(-10 / 2);
+        out_nl();
+        out_int(10 / -3);
+        out_nl();
+        var min: Int = -2147483647;
+        check(min < 2);
+    };
+}

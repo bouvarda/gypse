@@ -1,0 +1,38 @@
+class A() {
+    virtual def one(): Int = 1;
+    virtual def two(): Int = 2;
+    def not_virtual(): Int = 3;
+    virtual def name(): Unit = { out_string("A"); };
+}
+class B() extends A() {
+    def two(): Int = 20;
+    virtual def four(): Int = 40;
+    def name(): Unit = { super.name(); out_string("B"); };
+}
+class C() extends B() {
+    def one(): Int = 100;
+    def four(): Int = 400;
+    def name(): Unit = { super.name(); out_string("C"); };
+}
+
+class Main() {
+    def print(a: A): Unit = {
+        out_int(a.one());
+        out_string(" ");
+        out_int(a.two());
+        out_string(" ");
+        out_int(a.not_virtual());
+        out_string(" ");
+        a.name();
+        out_nl();
+    };
+    {
+        print(new A());
+        print(new B());
+        print(new C());
+        var b: B = new C();
+        out_int(b.four());
+        out_nl();
+        b.name();
+    };
+}

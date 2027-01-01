@@ -1,0 +1,8 @@
+class Main() {
+    {
+        var zero: Int = 0;
+        out_string("before");
+        out_int(1 / zero);
+        out_string("unreachable");
+    };
+}

@@ -1,0 +1,15 @@
+class Main() {
+    {
+        var s: String = "Hello, world";
+        out_string(s.substring(0, 5));
+        out_nl();
+        out_string(s.substring(7, s.length()));
+        out_nl();
+        out_int(s.substring(3, 3).length());
+        out_nl();
+        if (s.substring(0, 2).equals("He")) { out_string("equals"); };
+        out_nl();
+        s.substring(5, 50);
+        out_string("unreachable");
+    };
+}

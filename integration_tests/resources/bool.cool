@@ -1,0 +1,35 @@
+class Flags(var a: Bool, var b: Bool, var i: Int) {
+    def get_i(): Int = i;
+    def toggle(): Unit = { a = !a; };
+}
+class Main() {
+    def print(b: Bool): Unit = {
+        if (b) { out_string("true"); } else { out_string("false"); };
+        out_nl();
+    };
+    {
+        // "!" must not modify its operand
+        var t: Bool = true;
+        var f: Bool = !t;
+        print(t);
+        print(f);
+        print(!f);
+        print(!f && t);
+
+        // bitwise on integers
+        var i: Int = 5;
+        out_int(!i);
+        out_nl();
+        out_int(i);
+        out_nl();
+
+        // Bool fields
+        var flags: Flags = new Flags(false, true, 42);
+        flags.toggle();
+        print(flags.a);
+        print(flags.b);
+        out_int(flags.i);
+        out_nl();
+        out_int(flags.get_i());
+    };
+}
