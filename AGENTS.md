@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Gypse is a compiler and a virtual machine for a toy language inspired from COOL, written in Rust. It is a learning project: prefer simple, readable code over completeness. `README.md` is the reference for the language, the bytecode format and the VM design; keep it up to date when one of them changes.
+Gypse is a compiler and a virtual machine for a toy language inspired from COOL, written in Rust. It is a learning project: prefer simple, readable code over completeness. `README.md` is the presentation of the project. The reference is in `docs/`: `language.md` (language and standard library), `compiler.md` (phases, executable format) and `virtual-machine.md` (VM design); keep it up to date when one of them changes.
 
 ## Commands
 
@@ -98,7 +98,7 @@ Statements are separated by `;`, including after the `}` of a block, and the las
 
 - The bytecode of a compiled program is written next to its binary, as `.asm`.
 - The trace (`FLAG_ENABLE_TRACE`) needs a program compiled with `debug_mode`, which also prints the AST.
-- `FLAG_ENABLE_DEBUGGER` pauses the program at startup. Calling `breakpoint()` in a program also pauses it, even without the flag. The commands are listed in the README.
+- `FLAG_ENABLE_DEBUGGER` pauses the program at startup. Calling `breakpoint()` in a program also pauses it, even without the flag. The commands are listed in `docs/virtual-machine.md`.
 
 ## Known limitations
 
