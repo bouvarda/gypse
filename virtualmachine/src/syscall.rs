@@ -1,8 +1,19 @@
-use common::{OBJECT_HEADER_SIZE, SYSCALL_ABORT, SYSCALL_ARRAY_ALLOC, SYSCALL_ARRAY_GET, SYSCALL_ARRAY_PUT, SYSCALL_BREAKPOINT, SYSCALL_CANVAS_INIT, SYSCALL_IO_OUT_FLOAT, SYSCALL_IO_OUT_INT, SYSCALL_IO_OUT_NL, SYSCALL_IO_OUT_STRING, SYSCALL_STRING_EQUALS, SYSCALL_STRING_LEN, SYSCALL_STRING_SUBSTRING, SYSCALL_SYSTEM_EXIT, SYSCALL_SYSTEM_MALLOC};
+use common::{OBJECT_HEADER_SIZE, SYSCALL_ABORT, SYSCALL_ARRAY_ALLOC, SYSCALL_ARRAY_GET, SYSCALL_ARRAY_PUT, SYSCALL_BREAKPOINT, SYSCALL_CANVAS_INIT, SYSCALL_IO_IN_STRING, SYSCALL_IO_OUT_FLOAT, SYSCALL_IO_OUT_INT, SYSCALL_IO_OUT_NL, SYSCALL_IO_OUT_STRING, SYSCALL_STRING_EQUALS, SYSCALL_STRING_LEN, SYSCALL_STRING_SUBSTRING, SYSCALL_SYSTEM_EXIT, SYSCALL_SYSTEM_MALLOC};
 use crate::memory::PhysicalMemory;
 use crate::process::Process;
 use crate::utils::Interruption;
 use log::error;
+
+// Copy a string in a new block on the heap
+fn alloc_string(bytes: &[u8], process: &mut Process, memory: &mut PhysicalMemory) -> Result<u32, Interruption> {
+    let size = (bytes.len() as u32 + 4) & !3; // with the string end, aligned on 4-byte words
+    let Some(addr) = process.heap.malloc(size) else {
+        error!("Cannot allocate string on heap");
+        return Err(Interruption::ProcessFault);
+    };
+    memory.write_string_bytes(process, addr, bytes);
+    Ok(addr)
+}
 
 pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut PhysicalMemory, syscall_num: u8) -> Result<u32, Interruption> {
     let wrapped_first_arg_addr = sb + 4; // when syscall is wrapped into a method, use SB+4 as first arg (+4 to skip the "this" pointer)
@@ -61,6 +72,20 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
                 Interruption::ProcessFault
             })?;
             Ok(1) // number of bytes written
+        }
+        SYSCALL_IO_IN_STRING => { // wrapped syscall, no args
+            // show a pending prompt before waiting for the input
+            let _ = process.stdout.flush();
+            let mut line: Vec<u8> = vec![];
+            process.stdin.read_until(b'\n', &mut line).map_err(|_| {
+                error!("Cannot read input");
+                Interruption::ProcessFault
+            })?;
+            // the end of line is not part of the result, which is empty at the end of the input
+            while matches!(line.last(), Some(b'\n' | b'\r')) {
+                line.pop();
+            }
+            alloc_string(&line, process, memory)
         }
         SYSCALL_ABORT => {
             let addr = memory.read_u32(process, wrapped_first_arg_addr);
@@ -132,12 +157,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
                 error!("Substring out of bounds: {start}..{end}");
                 return Err(Interruption::ProcessFault);
             };
-            let Some(new_addr) = process.heap.malloc((substring.len() as u32 + 4) & !3) else {
-                error!("Cannot allocate substring on heap");
-                return Err(Interruption::ProcessFault);
-            };
-            memory.write_string_bytes(process, new_addr, substring);
-            Ok(new_addr)
+            alloc_string(substring, process, memory)
         }
         SYSCALL_STRING_EQUALS => { // wrapped syscall, single arg
             let addr_a = memory.read_u32(process, sb);

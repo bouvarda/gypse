@@ -166,6 +166,11 @@ mod tests {
     }
 
     #[test]
+    fn test_input() {
+        compile_and_run_with_input("input", "Zoé\r\n\nlast line")
+    }
+
+    #[test]
     fn test_draw_simple() {
         let source = fs::read_to_string("./resources/draw_simple.cool").unwrap();
         let canvas = draw("draw_simple", &source);
@@ -218,11 +223,15 @@ mod tests {
         fs::write(&src_path, source).unwrap();
         compiler::compile(&src_path, Path::new("../compiler/stdlib/"), &binary_path, false)
             .expect("Cannot compile");
-        virtualmachine::run_headless(&binary_path, Box::new(std::io::stdout()), 0)
+        virtualmachine::run_headless(&binary_path, Box::new(std::io::empty()), Box::new(std::io::stdout()), 0)
             .expect("The program has no canvas")
     }
 
     fn compile_and_run(test_name: &str) {
+        compile_and_run_with_input(test_name, "")
+    }
+
+    fn compile_and_run_with_input(test_name: &str, input: &'static str) {
         let debug_ast = false;
         let debug_trace = false;
 
@@ -251,7 +260,12 @@ mod tests {
         if debug_trace {
             flags |= virtualmachine::FLAG_ENABLE_TRACE;
         }
-        virtualmachine::run(binary_path.as_path(), Box::new(stdout_file), flags);
+        virtualmachine::run_headless(
+            binary_path.as_path(),
+            Box::new(input.as_bytes()),
+            Box::new(stdout_file),
+            flags,
+        );
 
         let actual_stdout = fs::read_to_string(stdout_path).expect("Cannot read actual stdout");
         let mut expected = Path::new("./resources/").join(test_name);

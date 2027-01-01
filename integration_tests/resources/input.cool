@@ -1,0 +1,16 @@
+class Main() {
+    {
+        out_string("Name? ");
+        var name: String = in_string();
+        var empty: String = in_string();
+        out_string("Hello ");
+        out_string(name);
+        out_nl();
+        out_int(empty.length());
+        out_nl();
+        out_string(in_string());
+        out_nl();
+        // end of input
+        out_int(in_string().length());
+    };
+}

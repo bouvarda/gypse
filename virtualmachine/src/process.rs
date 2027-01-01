@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{BufRead, Write};
 use common::EXEC_DEBUG_FLAG;
 use log::error;
 use crate::debugger::Debugger;
@@ -27,6 +27,7 @@ pub struct Process {
     pub heap_segment_addr: u32,
     pub debug_segment_addr: Option<u32>,
 
+    pub stdin: Box<dyn BufRead>,
     pub stdout: Box<dyn Write>,
     pub debugger: Debugger,
 }
@@ -34,7 +35,7 @@ pub struct Process {
 const BIN_VERSION: u8 = 2;
 
 impl Process {
-    pub fn new(name: &str, stdout: Box<dyn Write>, vm_flags: u8) -> Process {
+    pub fn new(name: &str, stdin: Box<dyn BufRead>, stdout: Box<dyn Write>, vm_flags: u8) -> Process {
         Process {
             name: String::from(name),
             state: ProcessState::CREATED,
@@ -45,6 +46,7 @@ impl Process {
             data_segment_addr: 0x00000000,
             heap_segment_addr: 0x00000000,
             debug_segment_addr: None,
+            stdin,
             stdout,
             debugger: Debugger::new(vm_flags),
         }

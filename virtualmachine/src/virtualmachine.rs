@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::Path;
 use log::{error, info};
 
@@ -40,7 +40,7 @@ impl VirtualMachine {
         }
     }
 
-    pub fn load_process(&mut self, file_path: &Path, stdout: Box<dyn Write>) -> Result<(), Interruption> {
+    pub fn load_process(&mut self, file_path: &Path, stdin: Box<dyn BufRead>, stdout: Box<dyn Write>) -> Result<(), Interruption> {
         let buffer = fs::read(file_path)
             .map_err(|e| {
                 error!("Cannot open process {}: {}", file_path.to_str().unwrap(), e);
@@ -48,7 +48,7 @@ impl VirtualMachine {
             })?;
         info!("Load executable file {:?}", file_path.as_os_str());
 
-        let mut process = Process::new(file_path.file_name().unwrap().to_str().unwrap(), stdout, self.flags);
+        let mut process = Process::new(file_path.file_name().unwrap().to_str().unwrap(), stdin, stdout, self.flags);
         
         // Lock memory for process loading
         if let Ok(mut memory) = self.memory.lock() {
