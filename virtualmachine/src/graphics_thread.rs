@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex};
-use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,36 +7,48 @@ use log::info;
 
 use crate::memory::PhysicalMemory;
 use crate::metrics::PerformanceMetrics;
+use crate::process::Process;
 
-const BATCH_SIZE: usize = 4096; // 4K pixels per batch as specified in OPTIM.md
-
-pub struct GraphicsThread {
-    width: usize,
-    height: usize,
-    buffer_addr: u32,
-    memory: Arc<Mutex<PhysicalMemory>>,
-    thread_handle: Option<thread::JoinHandle<()>>,
+/// Location of the pixels of a canvas (one 4-byte word per pixel) in the physical memory
+#[derive(Clone)]
+pub struct FrameBuffer {
+    pub width: usize,
+    pub height: usize,
+    pages: Vec<u32>,
+    page_offset: usize,
 }
 
-impl GraphicsThread {
-    pub fn new(width: usize, height: usize, buffer_addr: u32, memory: Arc<Mutex<PhysicalMemory>>) -> GraphicsThread {
-        let thread_handle = Some(Self::spawn_graphics_thread(width, height, buffer_addr, memory.clone()));
-
-        GraphicsThread {
-            width,
-            height,
-            buffer_addr,
-            memory,
-            thread_handle,
+impl FrameBuffer {
+    pub fn new(width: u32, height: u32, buffer_addr: u32, process: &mut Process, memory: &mut PhysicalMemory) -> FrameBuffer {
+        FrameBuffer {
+            width: width as usize,
+            height: height as usize,
+            pages: memory.physical_pages(process, buffer_addr, width * height * 4),
+            page_offset: (buffer_addr & 0xFFF) as usize,
         }
     }
 
-    fn spawn_graphics_thread(
-        width: usize,
-        height: usize,
-        buffer_addr: u32,
-        memory: Arc<Mutex<PhysicalMemory>>,
-    ) -> thread::JoinHandle<()> {
+    pub fn read_pixels(&self, memory: &Mutex<PhysicalMemory>) -> Vec<u32> {
+        let mut bytes = vec![0u8; self.width * self.height * 4];
+        // Minimize lock scope
+        memory.lock().unwrap().read_physical_pages(&self.pages, self.page_offset, &mut bytes);
+        bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    }
+}
+
+pub struct GraphicsThread {
+    thread_handle: thread::JoinHandle<()>,
+}
+
+impl GraphicsThread {
+    pub fn new(frame_buffer: FrameBuffer, memory: Arc<Mutex<PhysicalMemory>>) -> GraphicsThread {
+        GraphicsThread {
+            thread_handle: Self::spawn_graphics_thread(frame_buffer, memory),
+        }
+    }
+
+    fn spawn_graphics_thread(frame_buffer: FrameBuffer, memory: Arc<Mutex<PhysicalMemory>>) -> thread::JoinHandle<()> {
+        let (width, height) = (frame_buffer.width, frame_buffer.height);
         thread::spawn(move || {
             let mut window = Window::new(
                 "Gypse",
@@ -48,9 +59,6 @@ impl GraphicsThread {
                 panic!("Cannot init graphics: {}", e);
             });
 
-            let total_pixels = width * height;
-            let mut front_buffer = vec![0; total_pixels];
-            let mut back_buffer = vec![0; total_pixels];
             let frame_duration = Duration::from_secs_f64(1.0 / 60.0); // 60 FPS target
             let mut last_update = Instant::now();
             let mut metrics = PerformanceMetrics::new();
@@ -58,43 +66,14 @@ impl GraphicsThread {
             info!("Graphics thread started with {}x{} resolution", width, height);
 
             while window.is_open() && !window.is_key_down(Key::Escape) {
-                
-                //metrics.start_batch();
-                for batch_start in (0..total_pixels).step_by(BATCH_SIZE) {
-                    let batch_size = BATCH_SIZE.min(total_pixels - batch_start);
-                    let mut batch = vec![0u32; batch_size];
-                    
-                    // Minimize lock scope
-                    if let Ok(mut memory) = memory.lock() {
-                        for i in 0..batch_size {
-                            let addr = buffer_addr + ((batch_start + i) * 4) as u32;
-                            batch[i] = if addr % 4 == 0 {
-                                memory.read_u32_physical(addr)
-                            } else {
-                                // Handle unaligned addresses
-                                let b1 = memory.read_u8_physical(addr);
-                                let b2 = memory.read_u8_physical(addr + 1);
-                                let b3 = memory.read_u8_physical(addr + 2);
-                                let b4 = memory.read_u8_physical(addr + 3);
-                                u32::from_le_bytes([b1, b2, b3, b4])
-                            };
-                        }
-                    }
-                    
-                    // Copy batch to back buffer
-                    back_buffer[batch_start..batch_start + batch_size].copy_from_slice(&batch);
-                }
-                
-                //metrics.end_batch(total_pixels);
-
-                // Update at fixed rate
                 let now = Instant::now();
                 if now.duration_since(last_update) >= frame_duration {
-                    // Swap buffers
-                    std::mem::swap(&mut front_buffer, &mut back_buffer);
-                    
                     metrics.start_frame();
-                    window.update_with_buffer(&front_buffer, width, height)
+                    
+                    let frame_data = frame_buffer.read_pixels(&memory);
+
+                    // Update the window directly with the frame data
+                    window.update_with_buffer(&frame_data, width, height)
                         .unwrap_or_else(|e| {
                             panic!("Cannot update graphics: {}", e);
                         });
@@ -112,9 +91,8 @@ impl GraphicsThread {
         })
     }
 
-    pub fn shutdown(mut self) {
-        if let Some(handle) = self.thread_handle.take() {
-            let _ = handle.join();
-        }
+    // Wait until the window is closed
+    pub fn shutdown(self) {
+        let _ = self.thread_handle.join();
     }
 }

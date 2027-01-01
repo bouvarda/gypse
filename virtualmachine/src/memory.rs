@@ -30,7 +30,7 @@ impl PhysicalMemory {
         if page_frame_offset + 1 < PAGE_SIZE {
             b2 = page_frame[page_frame_offset+1];
         } else {
-            b2 = self.read_u8(process, virtual_addr + 2);
+            b2 = self.read_u8(process, virtual_addr + 1);
         }
         // little endian
         // b1 | (b2 >> 8)
@@ -46,7 +46,7 @@ impl PhysicalMemory {
         if page_frame_offset + 1 < PAGE_SIZE {
             b2 = page_frame[page_frame_offset+1];
         } else {
-            b2 = self.read_u8(process, virtual_addr + 2);
+            b2 = self.read_u8(process, virtual_addr + 1);
         }
         // little endian
         // b1 | (b2 >> 8)
@@ -62,7 +62,7 @@ impl PhysicalMemory {
         let b2: u8;
         let b3: u8;
         let b4: u8;
-        if page_frame_offset + 4 < PAGE_SIZE {
+        if page_frame_offset + 4 <= PAGE_SIZE {
             b2 = page_frame[page_frame_offset+1];
             b3 = page_frame[page_frame_offset+2];
             b4 = page_frame[page_frame_offset+3];
@@ -86,88 +86,47 @@ impl PhysicalMemory {
         }
     }
 
-    pub fn read_string(&mut self, process: &mut Process, virtual_addr: u32) -> String {
-        let mut string = String::new();
-        let mut i: u32 = 0;
+    // Read the bytes of a null-terminated string
+    pub fn read_string_bytes(&mut self, process: &mut Process, virtual_addr: u32) -> Vec<u8> {
+        let mut bytes = vec![];
         loop {
-            let c = self.read_u8(process, virtual_addr + i);
+            let c = self.read_u8(process, virtual_addr + bytes.len() as u32);
             if c == 0 {
-                break;
+                return bytes;
             }
-            string.push(char::from(c));
-            i += 1;
-        }
-        string
-    }
-
-    // Read a byte directly from physical memory without virtual address translation
-    pub fn read_u8_physical(&mut self, physical_addr: u32) -> u8 {
-        let page_frame = self.get_page_frame(physical_addr);
-        let page_frame_offset = (physical_addr & 0xFFF) as usize;
-        page_frame[page_frame_offset]
-    }
-
-    // Read a u32 directly from physical memory without virtual address translation
-    pub fn read_u32_physical(&mut self, physical_addr: u32) -> u32 {
-        let page_frame = self.get_page_frame(physical_addr);
-        let page_frame_offset = (physical_addr & 0xFFF) as usize;
-
-        if page_frame_offset + 4 > PAGE_SIZE {
-            // If we're crossing a page boundary, read byte by byte
-            let b1 = self.read_u8_physical(physical_addr);
-            let b2 = self.read_u8_physical(physical_addr + 1);
-            let b3 = self.read_u8_physical(physical_addr + 2);
-            let b4 = self.read_u8_physical(physical_addr + 3);
-            return u32::from_le_bytes([b1, b2, b3, b4]);
-        }
-
-        // Fast path for aligned access within a single page
-        let b1 = page_frame[page_frame_offset];
-        let b2 = page_frame[page_frame_offset + 1];
-        let b3 = page_frame[page_frame_offset + 2];
-        let b4 = page_frame[page_frame_offset + 3];
-        
-        u32::from_le_bytes([b1, b2, b3, b4])
-    }
-
-    // Read multiple u32 values efficiently from a contiguous physical memory region
-    pub fn read_u32_physical_batch(&mut self, physical_addr: u32, count: usize, out: &mut [u32]) {
-        let mut current_addr = physical_addr;
-        let mut out_pos = 0;
-        
-        while out_pos < count {
-            let page_frame = self.get_page_frame(current_addr);
-            let page_frame_offset = (current_addr & 0xFFF) as usize;
-            
-            // Calculate how many u32s we can read from this page
-            let words_till_page_end = (PAGE_SIZE - page_frame_offset) / 4;
-            let words_remaining = count - out_pos;
-            let words_to_read = words_till_page_end.min(words_remaining);
-            
-            // Fast copy for aligned data within the same page
-            for i in 0..words_to_read {
-                let offset = page_frame_offset + (i * 4);
-                out[out_pos + i] = u32::from_le_bytes([
-                    page_frame[offset],
-                    page_frame[offset + 1],
-                    page_frame[offset + 2],
-                    page_frame[offset + 3],
-                ]);
-            }
-            
-            current_addr += (words_to_read * 4) as u32;
-            out_pos += words_to_read;
+            bytes.push(c);
         }
     }
 
-    #[allow(dead_code)]  // used in tests
-    pub fn write_string(&mut self, process: &mut Process, virtual_addr: u32, string: &str) {
-        let mut i = 0;
-        for b in string.bytes() {
-            self.write_u8(process, virtual_addr + i, b);
-            i += 1;
+    pub fn read_string(&mut self, process: &mut Process, virtual_addr: u32) -> String {
+        String::from_utf8_lossy(&self.read_string_bytes(process, virtual_addr)).into_owned()
+    }
+
+    // Get the physical pages mapped to a virtual memory area, they are not always contiguous
+    pub fn physical_pages(&mut self, process: &mut Process, virtual_addr: u32, size: u32) -> Vec<u32> {
+        let first_page = virtual_addr >> 12;
+        let last_page = (virtual_addr + size.max(1) - 1) >> 12;
+        (first_page..=last_page)
+            .map(|page| self.translate_virtual_to_physical(process, page << 12))
+            .collect()
+    }
+
+    // Read a memory area directly from its physical pages (no process needed), starting at an offset in the first page
+    pub fn read_physical_pages(&mut self, pages: &[u32], offset: usize, out: &mut [u8]) {
+        let mut offset = offset;
+        let mut copied = 0;
+        for page in pages {
+            let size = (PAGE_SIZE - offset).min(out.len() - copied);
+            let page_frame = self.get_page_frame(*page);
+            out[copied..copied + size].copy_from_slice(&page_frame[offset..offset + size]);
+            copied += size;
+            offset = 0; // next pages are read from their beginning
         }
-        self.write_u8(process, virtual_addr + i, 0u8); // string end
+    }
+
+    pub fn write_string_bytes(&mut self, process: &mut Process, virtual_addr: u32, bytes: &[u8]) {
+        self.write_slice(process, virtual_addr, bytes);
+        self.write_u8(process, virtual_addr + bytes.len() as u32, 0u8); // string end
     }
 
     pub fn write_u8(&mut self, process: &mut Process, virtual_addr: u32, value: u8) {
@@ -181,9 +140,6 @@ impl PhysicalMemory {
         let physical_addr = self.translate_virtual_to_physical(process, virtual_addr);
         let page_frame = self.get_page_frame(physical_addr);
         let page_frame_offset = (physical_addr & 0xFFF) as usize;
-        if page_frame_offset + 2 > PAGE_SIZE {
-            panic!("Unaligned access to u16: {physical_addr}")
-        }
         // little endian
         page_frame[page_frame_offset] = (value & 0xFF) as u8;
         let b2 = ((value >> 8) & 0xFF) as u8;
@@ -204,14 +160,14 @@ impl PhysicalMemory {
         let b2 = ((value >> 8) & 0xFF) as u8;
         let b3 = ((value >> 16) & 0xFF) as u8;
         let b4 = ((value >> 24) & 0xFF) as u8;
-        if page_frame_offset + 4 < PAGE_SIZE {
+        if page_frame_offset + 4 <= PAGE_SIZE {
             page_frame[page_frame_offset+1] = b2;
             page_frame[page_frame_offset+2] = b3;
             page_frame[page_frame_offset+3] = b4;
         } else {
             self.write_u8(process, virtual_addr + 1, b2);
-            self.write_u8(process, virtual_addr + 2, b2);
-            self.write_u8(process, virtual_addr + 3, b2);
+            self.write_u8(process, virtual_addr + 2, b3);
+            self.write_u8(process, virtual_addr + 3, b4);
         }
     }
 
@@ -284,7 +240,7 @@ mod tests {
         let mut process = Process::new("test", Box::new(stdout()), 0);
 
         let string = "test string";
-        memory.write_string(&mut process, 0xFF0000AB, string);
+        memory.write_string_bytes(&mut process, 0xFF0000AB, string.as_bytes());
         assert_eq!(memory.read_string(&mut process, 0xFF0000AB), string);
     }
 
@@ -299,5 +255,36 @@ mod tests {
         assert_eq!(memory.read_u32(&mut process, 0xFF000000), 0);
         assert_eq!(memory.read_u32(&mut process, 0xFF000004), 0);
         assert_eq!(memory.read_u32(&mut process, 0xFF000008), 789);
+    }
+
+    #[test]
+    fn test_access_across_pages() {
+        let mut memory = PhysicalMemory::new();
+        let mut process = Process::new("test", Box::new(stdout()), 0);
+        for addr in 0x1FFA..0x2002 {
+            memory.write_u32(&mut process, addr, 0x12345678);
+            assert_eq!(memory.read_u32(&mut process, addr), 0x12345678);
+            memory.write_u16(&mut process, addr, 0xABCD);
+            assert_eq!(memory.read_u16(&mut process, addr), 0xABCD);
+            assert_eq!(memory.read_i16(&mut process, addr), 0xABCDu16 as i16);
+        }
+    }
+
+    #[test]
+    fn test_read_physical_pages() {
+        let mut memory = PhysicalMemory::new();
+        let mut process = Process::new("test", Box::new(stdout()), 0);
+        // map the virtual pages in reverse order: they are not contiguous in physical memory
+        for page in [3, 2, 1] {
+            memory.write_u8(&mut process, page << 12, 0);
+        }
+        let data: Vec<u8> = (0..6000).map(|i| (i % 251) as u8).collect();
+        memory.write_slice(&mut process, 0x1FF1, &data);
+
+        let pages = memory.physical_pages(&mut process, 0x1FF1, data.len() as u32);
+        assert_eq!(pages.len(), 3);
+        let mut out = vec![0u8; data.len()];
+        memory.read_physical_pages(&pages, 0xFF1, &mut out);
+        assert!(out == data);
     }
 }

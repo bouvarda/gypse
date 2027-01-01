@@ -117,7 +117,8 @@ impl Process {
             self.load_segment_into_memory(&buffer, header.debug_header.offset, header.debug_header.size, memory, self.debug_segment_addr.unwrap());
         }
 
-        self.heap_segment_addr = self.data_segment_addr + header.data_header.size + header.debug_header.size;
+        let heap_start = self.data_segment_addr + header.data_header.size + header.debug_header.size;
+        self.heap_segment_addr = (heap_start + 3) & !3; // align on 4-byte words
         self.heap = Heap::new(self.heap_segment_addr, 0xffff0000); // reserve space for the stack at high memory addresses
 
         self.text_entry_addr = header.entry;

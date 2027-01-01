@@ -5,26 +5,37 @@ use log::{error, info};
 
 use std::sync::{Arc, Mutex};
 use crate::cpu::CPU;
-use crate::graphics_thread::GraphicsThread;
+use crate::graphics_thread::{FrameBuffer, GraphicsThread};
 use crate::memory::PhysicalMemory;
 use crate::process::Process;
 use crate::utils::Interruption;
+
+/// Pixels of a canvas, row by row, in 0x00RRGGBB format
+pub struct Screenshot {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u32>,
+}
 
 pub struct VirtualMachine {
     flags: u8,
     cpu: CPU,
     memory: Arc<Mutex<PhysicalMemory>>,
     processes: Vec<Process>,
+    headless: bool, // never open a window
+    frame_buffer: Option<FrameBuffer>,
     graphics: Option<GraphicsThread>,
 }
 
 impl VirtualMachine {
-    pub fn new(vm_flags: u8) -> VirtualMachine {
+    pub fn new(vm_flags: u8, headless: bool) -> VirtualMachine {
         VirtualMachine {
             flags: vm_flags,
             cpu: CPU::new(vm_flags),
             memory: Arc::new(Mutex::new(PhysicalMemory::new())),
             processes: vec![],
+            headless,
+            frame_buffer: None,
             graphics: None,
         }
     }
@@ -49,6 +60,15 @@ impl VirtualMachine {
         }
     }
 
+    /// Current content of the canvas, if the program created one
+    pub fn screenshot(&self) -> Option<Screenshot> {
+        self.frame_buffer.as_ref().map(|f| Screenshot {
+            width: f.width,
+            height: f.height,
+            pixels: f.read_pixels(&self.memory),
+        })
+    }
+
     pub fn run(&mut self) {
         loop {
             let mut can_stop = true;
@@ -60,7 +80,11 @@ impl VirtualMachine {
                         match self.cpu.execute(process, &mut memory, Some(1000)) {
                             Ok(_) => {},
                             Err(Interruption::GraphicsInit(w, h, buffer)) => {
-                                self.graphics = Some(GraphicsThread::new(w as usize, h as usize, buffer, self.memory.clone()));
+                                let frame_buffer = FrameBuffer::new(w, h, buffer, process, &mut memory);
+                                if !self.headless {
+                                    self.graphics = Some(GraphicsThread::new(frame_buffer.clone(), self.memory.clone()));
+                                }
+                                self.frame_buffer = Some(frame_buffer);
                                 process.set_running(); // resume interruption
                             },
                             Err(_) => panic!("Virtual machine panicked")

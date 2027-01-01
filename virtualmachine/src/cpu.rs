@@ -20,7 +20,6 @@ struct CpuRegisters {
 
 const ZERO_FLAG_SHIFT: u8 = 0x1;
 const SIGN_FLAG_SHIFT: u8 = 0x2;
-const OVERFLOW_FLAG_SHIFT: u8 = 0x4;
 
 #[derive(PartialEq, Debug, Clone)]
 pub struct CPU {
@@ -132,16 +131,19 @@ impl CPU {
                 self.write_operand(instr_size, process, memory, src_value);
             }
             common::OPCODE_ADD => {
-                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| a.overflowing_add(b));
+                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| Some(a.wrapping_add(b)))?;
             }
             common::OPCODE_SUB => {
-                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| a.overflowing_sub(b));
+                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| Some(a.wrapping_sub(b)))?;
             }
             common::OPCODE_MUL => {
-                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| a.overflowing_mul(b));
+                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| Some(a.wrapping_mul(b)))?;
             }
             common::OPCODE_DIV => {
-                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| a.overflowing_div(b));
+                self.decode_arithmetic_32(process, memory, flag_imm1, flag_addr1, |a, b| match b {
+                    0 => None,
+                    _ => Some((a as i32).wrapping_div(b as i32) as u32), // signed
+                })?;
             }
             common::OPCODE_FADD => {
                 self.decode_arithmetic_f32(process, memory, flag_imm1, flag_addr1, |a, b| a + b);
@@ -185,14 +187,12 @@ impl CPU {
             common::OPCODE_CMP => {
                 let op1_value = self.read_operand(instr_size, flag_imm1, flag_addr1, process, memory);
                 let op2_value = self.read_operand(instr_size, flag_imm2, flag_addr2, process, memory);
-                let (result, overflow) = op1_value.overflowing_sub(op2_value);
-                self.compute_flags_32(result, overflow);
+                self.compute_flags(op1_value == op2_value, (op1_value as i32) < (op2_value as i32));
             }
             common::OPCODE_FCMP => {
                 let op1_value = f32::from_bits(self.read_operand(instr_size, flag_imm1, flag_addr1, process, memory));
                 let op2_value = f32::from_bits(self.read_operand(instr_size, flag_imm2, flag_addr2, process, memory));
-                let result = op1_value - op2_value;
-                self.compute_flags_f32(result);
+                self.compute_flags(op1_value == op2_value, op1_value < op2_value);
             }
             x if x == common::OPCODE_JG || x == common::OPCODE_SETG => {
                 self.flags_jump_or_set(process, memory, segment_type, |zf, sf| zf == 0 && sf == 0, x == common::OPCODE_JG);
@@ -243,14 +243,18 @@ impl CPU {
         Ok(())
     }
 
-    fn decode_arithmetic_32(&mut self, process: &mut Process, memory: &mut PhysicalMemory, flag_imm1: bool, flag_addr1: bool, func: fn(u32, u32) -> (u32, bool)) {
+    fn decode_arithmetic_32(&mut self, process: &mut Process, memory: &mut PhysicalMemory, flag_imm1: bool, flag_addr1: bool, func: fn(u32, u32) -> Option<u32>) -> Result<(), Interruption> {
         let src_value = self.read_operand(4, flag_imm1, flag_addr1, process, memory);
         let ip_backup = self.regs.ip;
         let dst_value = self.read_operand(4, false, false, process, memory); // TODO cannot be immediate
         self.regs.ip = ip_backup; // undo first read
-        let (result, overflow) = func(dst_value, src_value);
+        let result = func(dst_value, src_value).ok_or_else(|| {
+            error!("Division by zero");
+            Interruption::ProcessFault
+        })?;
         self.write_operand(4, process, memory, result);
-        self.compute_flags_32(result, overflow);
+        self.compute_flags(result == 0, (result as i32) < 0);
+        Ok(())
     }
 
     fn decode_arithmetic_f32(&mut self, process: &mut Process, memory: &mut PhysicalMemory, flag_imm1: bool, flag_addr1: bool, func: fn(f32, f32) -> f32) {
@@ -260,7 +264,7 @@ impl CPU {
         self.regs.ip = ip_backup; // undo first read
         let result = func(dst_value, src_value);
         self.write_operand(4, process, memory, f32::to_bits(result));
-        self.compute_flags_f32(result);
+        self.compute_flags(result == 0.0, result < 0.0);
     }
 
     fn decode_bitwise_32(&mut self, process: &mut Process, memory: &mut PhysicalMemory, flag_imm1: bool, flag_addr1: bool, func: fn(u32, u32) -> u32) {
@@ -282,21 +286,13 @@ impl CPU {
             }
         } else {
             // set bool value in operand
-            self.write_operand(1, process, memory, if test { 1 } else { 0 })
+            // (4-byte word, the operand can be a spilled register in memory)
+            self.write_operand(4, process, memory, if test { 1 } else { 0 })
         }
     }
 
-    fn compute_flags_32(&mut self, value: u32, overflow: bool) {
-        let zf = (value == 0) as u8;
-        let sf = ((value >> 31) & 1) as u8;
-        let of = overflow as u8;
-        self.regs.flags = (zf << ZERO_FLAG_SHIFT) | (sf << SIGN_FLAG_SHIFT) | (of << OVERFLOW_FLAG_SHIFT)
-    }
-
-    fn compute_flags_f32(&mut self, value: f32) {
-        let zf = (value == 0.0) as u8;
-        let sf = (value < 0.0) as u8;
-        self.regs.flags = (zf << ZERO_FLAG_SHIFT) | (sf << SIGN_FLAG_SHIFT)
+    fn compute_flags(&mut self, is_zero: bool, is_negative: bool) {
+        self.regs.flags = ((is_zero as u8) << ZERO_FLAG_SHIFT) | ((is_negative as u8) << SIGN_FLAG_SHIFT)
     }
 
     fn read_operand(&mut self, word_size: u8, is_immediate: bool, is_addr: bool, process: &mut Process, memory: &mut PhysicalMemory) -> u32 {

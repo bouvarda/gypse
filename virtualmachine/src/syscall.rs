@@ -1,4 +1,4 @@
-use common::{OBJECT_HEADER_SIZE, SYSCALL_ABORT, SYSCALL_ARRAY_ALLOC, SYSCALL_ARRAY_GET, SYSCALL_ARRAY_PUT, SYSCALL_BREAKPOINT, SYSCALL_CANVAS_INIT, SYSCALL_IO_OUT_FLOAT, SYSCALL_IO_OUT_INT, SYSCALL_IO_OUT_NL, SYSCALL_IO_OUT_STRING, SYSCALL_STRING_EQUALS, SYSCALL_STRING_LEN, SYSCALL_SYSTEM_EXIT, SYSCALL_SYSTEM_MALLOC};
+use common::{OBJECT_HEADER_SIZE, SYSCALL_ABORT, SYSCALL_ARRAY_ALLOC, SYSCALL_ARRAY_GET, SYSCALL_ARRAY_PUT, SYSCALL_BREAKPOINT, SYSCALL_CANVAS_INIT, SYSCALL_IO_OUT_FLOAT, SYSCALL_IO_OUT_INT, SYSCALL_IO_OUT_NL, SYSCALL_IO_OUT_STRING, SYSCALL_STRING_EQUALS, SYSCALL_STRING_LEN, SYSCALL_STRING_SUBSTRING, SYSCALL_SYSTEM_EXIT, SYSCALL_SYSTEM_MALLOC};
 use crate::memory::PhysicalMemory;
 use crate::process::Process;
 use crate::utils::Interruption;
@@ -98,7 +98,7 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
             let this_addr = memory.read_u32(process, sb);
             let array_len = memory.read_u32(process, this_addr + OBJECT_HEADER_SIZE as u32);
 
-            if index < 0 || index > array_len {
+            if index >= array_len { // unsigned: a negative index is also out of bounds
                 error!("Array access out of bounds: {index}");
                 return Err(Interruption::ProcessFault);
             }
@@ -123,6 +123,22 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
             let string = memory.read_string(process, addr);
             Ok(string.len() as u32)
         }
+        SYSCALL_STRING_SUBSTRING => { // wrapped syscall, 2 args: start (inclusive), end (exclusive)
+            let addr = memory.read_u32(process, sb);
+            let bytes = memory.read_string_bytes(process, addr);
+            let start = memory.read_u32(process, wrapped_first_arg_addr) as usize;
+            let end = memory.read_u32(process, wrapped_first_arg_addr + 4) as usize;
+            let Some(substring) = bytes.get(start..end) else {
+                error!("Substring out of bounds: {start}..{end}");
+                return Err(Interruption::ProcessFault);
+            };
+            let Some(new_addr) = process.heap.malloc((substring.len() as u32 + 4) & !3) else {
+                error!("Cannot allocate substring on heap");
+                return Err(Interruption::ProcessFault);
+            };
+            memory.write_string_bytes(process, new_addr, substring);
+            Ok(new_addr)
+        }
         SYSCALL_STRING_EQUALS => { // wrapped syscall, single arg
             let addr_a = memory.read_u32(process, sb);
             let string_a = memory.read_string(process, addr_a);
@@ -135,10 +151,12 @@ pub fn execute_syscall(sb: u32, sp: u32, process: &mut Process, memory: &mut Phy
         //
         // Canvas syscalls
         //
-        SYSCALL_CANVAS_INIT => { // wrapped syscall, 2 args
+        SYSCALL_CANVAS_INIT => { // wrapped syscall, 3 args
             let w = memory.read_u32(process, wrapped_first_arg_addr);
             let h = memory.read_u32(process, wrapped_first_arg_addr + 4);
-            let array_buffer_addr = memory.read_u32(process, wrapped_first_arg_addr + 8 + OBJECT_HEADER_SIZE as u32 + 4); // skip array length field
+            let array_obj_addr = memory.read_u32(process, wrapped_first_arg_addr + 8);
+            // Read the 'buf' field from Array object (after the vtable pointer and length field)
+            let array_buffer_addr = memory.read_u32(process, array_obj_addr + OBJECT_HEADER_SIZE as u32 + 4);
             Err(Interruption::GraphicsInit(w, h, array_buffer_addr))
         }
 

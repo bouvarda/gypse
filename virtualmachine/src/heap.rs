@@ -11,12 +11,13 @@ struct HeapBlock {
 
 pub struct Heap {
     blocks: HashMap<u32, HeapBlock>,
+    last_free_addr: u32, // most recently split free block, tried first to avoid a full scan
 }
 
 impl Heap {
 
     pub fn empty() -> Heap {
-        Heap { blocks: HashMap::new() }
+        Heap { blocks: HashMap::new(), last_free_addr: 0 }
     }
 
     pub fn new(start_addr: u32, end_addr: u32) -> Heap {
@@ -31,6 +32,7 @@ impl Heap {
         blocks.insert(start_addr, first_block);
         Heap {
             blocks,
+            last_free_addr: start_addr,
         }
     }
 
@@ -39,8 +41,9 @@ impl Heap {
         let mut free_block_to_insert: Option<HeapBlock> = None;
 
         // search for a free block that is available and large enough
-        for block in self.blocks.values() {
-            if block.available && block.size > requested_size {
+        let last_free = self.blocks.get(&self.last_free_addr);
+        for block in last_free.into_iter().chain(self.blocks.values()) {
+            if block.available && block.size >= requested_size {
                 if block.size != requested_size {
                     let remaining = block.size - requested_size;
                     free_block_to_insert = Some(HeapBlock {
@@ -66,6 +69,7 @@ impl Heap {
                     Some(free_block) => {
                         let next_addr = free_block.base_addr;
                         block.next = Some(next_addr);
+                        self.last_free_addr = next_addr;
                         self.blocks.insert(next_addr, free_block);
                     }
                     None => {}
