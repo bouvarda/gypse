@@ -367,9 +367,7 @@ impl Bytecode {
             }
             match &item.value {
                 DataValue::Ascii(s) => {
-                    out.push_str(" .ascii \"");
-                    out.push_str(s);
-                    out.push_str("\"");
+                    out.push_str(format!(" .ascii {s:?}").as_str());
                 }
                 DataValue::DataPtr(label) => {
                     out.push_str(" .dataptr $");

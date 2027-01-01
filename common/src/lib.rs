@@ -102,4 +102,5 @@ pub fn syscall_number(syscall_name: &str) -> u8 {
 */
 pub const EXEC_DEBUG_FLAG: u8 = 1;
 
-pub const OBJECT_HEADER_SIZE: u16 = 4; // 4-byte vtable pointer
+pub const WORD_SIZE: u16 = 4; // every value is a 4-byte word
+pub const OBJECT_HEADER_SIZE: u16 = WORD_SIZE; // vtable pointer

@@ -1,0 +1,12 @@
+// accents are allowed everywhere: é à ç €
+class Main() {
+    {
+        var a1_b: Int = 1;
+        var été_2: Int = 2; // comment after an accent: ü
+        out_int(a1_b + été_2);
+        out_string("\n");
+        out_string("tab\there\n");
+        out_string("\"quoted\" and back\\slash\n");
+        out_string("déjà vu €\n");
+    };
+}

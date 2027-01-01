@@ -1,20 +1,10 @@
 use crate::ast::Statement::{ExprStmt, VarDeclStmt};
 use crate::ast::{Block, Expr, MatchPattern, Method, Op, Program};
-use common::OBJECT_HEADER_SIZE;
+use common::{OBJECT_HEADER_SIZE, WORD_SIZE};
 
 pub fn sizeof_class_object(class_type: &str, program: &Program) -> i32 {
-    let class = program.find_class(class_type);
-
-    let mut cur_size: i32 = OBJECT_HEADER_SIZE as i32; // size for object header
-                                                       // TODO add size from inheritance
-    for field in &class.fields {
-        cur_size += sizeof_class_object_field(&field.field_type);
-    }
-    cur_size
-}
-
-pub fn sizeof_class_object_field(_field_type: &str) -> i32 {
-    4 // primitive types are 4-byte words, object references are 4-byte addresses
+    let fields = program.find_class(class_type).all_fields(program);
+    OBJECT_HEADER_SIZE as i32 + fields.len() as i32 * WORD_SIZE as i32
 }
 
 pub fn print_ast(program: &Program) {

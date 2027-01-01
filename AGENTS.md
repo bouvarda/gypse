@@ -40,7 +40,8 @@ Use `--release` for the graphics samples, they are slow otherwise.
 - **Opcodes**: a new one must be added in `common`, `bytecode.rs` (definition, expansion, printing), `linear_scan_allocator.rs` (`operands_mut`), `executable.rs` (size and encoding, they must match) and `cpu.rs`.
 - **Syscalls**: declare the method with `= syscall` in the stdlib, map `Class::method` to a number in `common`, and implement it in `syscall.rs`.
 - **Calls**: between the update of SB and the `call` instruction, SB already points to the new frame. Only use CR there: a virtual register may be spilled to an address relative to SB.
-- **Stack frame**: locals are emitted from `SB - 8`, then shifted down by the allocator to make room for the saved and spilled registers.
+- **Stack frame**: its size is fixed and reserved at the beginning of the method. Each local variable has its own slot for the whole method, emitted from `SB - 8`, then shifted down by the allocator to make room for the saved and spilled registers.
+- **Object layout**: always use `Class::all_fields`, which puts the inherited fields first. A child class must have the fields of its parent at the same place.
 - **Values**: every value is a 4-byte word, `Bool` included. Int operands must be converted explicitly when a Float is expected.
 - **Physical memory**: contiguous virtual pages are not always contiguous in physical memory.
 - **Imports**: the file name is derived from the import (`std.graphics.RGB`), but stdlib files are lowercase, so it relies on a case-insensitive file system.
@@ -76,7 +77,7 @@ Statements are separated by `;`, including after the `}` of a block, and the las
 ## Tests
 
 - Every bug fix or feature needs a test. For the language or the VM, add `<name>.cool` and `<name>.expected.txt` in `integration_tests/resources`, and a `test_<name>` function in `integration_tests/src/main.rs`.
-- Test graphics with `virtualmachine::run_headless`, which returns the pixels of the canvas.
+- Test graphics with `virtualmachine::run_headless`, which returns the pixels of the canvas. It also takes the standard input of the program.
 - A program stopped by a fault (out of bounds, division by zero) only logs an error: check that its output stops at the expected place.
 
 ## Debugging
@@ -88,5 +89,6 @@ Statements are separated by `;`, including after the `}` of a block, and the las
 ## Known limitations
 
 - No type checking: an incorrect program may compile and give wrong results, or make the compiler panic.
-- `in_string` is declared but not implemented.
+- The window is frozen while a program waits for `in_string`.
+- `String.length` and `substring` count bytes, not characters.
 - No garbage collector, memory is never freed.

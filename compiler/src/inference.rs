@@ -50,7 +50,9 @@ impl Inference<'_> {
             VarAccess(receiver, var_name) => {
                 let receiver_type = self.infer_static_type(receiver.as_ref());
                 let receiver_class = self.program.find_class(receiver_type.as_str());
-                receiver_class.find_field(var_name).field_type.clone()
+                receiver_class
+                    .find_field(var_name, self.program)
+                    .field_type
             }
             VarRef(var_name) => self.scope.lookup(var_name).unwrap().var_type.clone(),
             Expr::StringLiteral(_) => String::from(STRING_TYPE),

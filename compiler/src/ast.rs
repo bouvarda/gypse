@@ -5,7 +5,7 @@ use crate::ast::Expr::{BinaryOp, MethodCall, Super, This, VarAccess, VarRef};
 use crate::ast::Op::Assign;
 use crate::ast::Statement::ExprStmt;
 use crate::types::{ANY_TYPE, CTOR_NAME, SOURCE_FILE_EXTENSION};
-use common::OBJECT_HEADER_SIZE;
+use common::{OBJECT_HEADER_SIZE, WORD_SIZE};
 
 use std::fmt::Debug;
 
@@ -113,24 +113,43 @@ impl Class {
         }
     }
 
-    pub fn find_field(&self, name: &str) -> &Field {
-        for f in &self.fields {
-            if f.name == name {
-                return f;
+    /// All the fields of an object, in memory order: the inherited fields come first, so they are
+    /// at the same place as in the parent class. A field declared again shares the parent's one.
+    pub fn all_fields(&self, program: &Program) -> Vec<Field> {
+        let mut fields = match &self.extends {
+            Some(parent) => program.find_class(parent).all_fields(program),
+            None => vec![],
+        };
+        for field in &self.fields {
+            match fields.iter_mut().find(|f| f.name == field.name) {
+                Some(inherited) => *inherited = field.clone(),
+                None => fields.push(field.clone()),
             }
         }
-        panic!("Field not found: {name}")
+        fields
     }
 
-    pub fn find_field_index(&self, name: &str) -> Option<i16> {
-        let mut idx: i16 = OBJECT_HEADER_SIZE as i16; // skip header bytes
-        for f in &self.fields {
-            if f.name == name {
-                return Some(idx);
-            }
-            idx += 4;
-        }
-        None
+    pub fn find_field(&self, name: &str, program: &Program) -> Field {
+        self.all_fields(program)
+            .into_iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("Field not found: {name}"))
+    }
+
+    pub fn find_field_offset(&self, name: &str, program: &Program) -> Option<i16> {
+        let index = self
+            .all_fields(program)
+            .iter()
+            .position(|f| f.name == name)?;
+        Some(OBJECT_HEADER_SIZE as i16 + index as i16 * WORD_SIZE as i16)
+    }
+
+    pub fn is_subclass_of(&self, class_type: &str, program: &Program) -> bool {
+        self.class_type == class_type
+            || self
+                .extends
+                .as_ref()
+                .is_some_and(|parent| program.find_class(parent).is_subclass_of(class_type, program))
     }
 
     pub fn lookup_method<'a>(
@@ -162,11 +181,27 @@ impl Class {
                 for super_arg in &self.extends_args {
                     super_args.push(super_arg.clone());
                 }
-                stmts.push(ExprStmt(MethodCall(
+                let super_call = MethodCall(
                     Box::new(Super),
                     "__init__".to_owned(),
                     Box::new(super_args),
-                )));
+                );
+                // the fields are not assigned yet: expose the arguments as local variables
+                let mut args_as_vars: Vec<Statement> = vec![];
+                if !self.extends_args.is_empty() {
+                    for arg_name in &self.ctor_args {
+                        let field = self.fields.iter().find(|f| f.name == *arg_name).unwrap();
+                        args_as_vars.push(Statement::VarDeclStmt(
+                            arg_name.clone(),
+                            field.field_type.clone(),
+                            VarRef(format!("_{arg_name}")),
+                        ));
+                    }
+                }
+                stmts.push(ExprStmt(Expr::BlockRef(Block {
+                    stmts: args_as_vars,
+                    return_expr: Box::new(super_call),
+                })));
             }
             _ => {}
         }
@@ -348,4 +383,20 @@ pub enum Expr {
     MethodCall(Box<Expr>, String, Box<Vec<Expr>>),
     Match(Box<Expr>, Vec<MatchCase>),
     Syscall(String),
+}
+
+impl Expr {
+    /// True if the evaluation cannot modify any variable
+    pub fn has_no_side_effect(&self) -> bool {
+        match self {
+            Expr::True | Expr::False | Expr::Unit | Expr::Null | Expr::This | Expr::Super => true,
+            Expr::StringLiteral(_) | Expr::IntegerLiteral(_) | Expr::FloatLiteral(_) => true,
+            Expr::VarRef(_) => true,
+            Expr::VarAccess(e, _) | Expr::Not(e) | Expr::Minus(e) => e.has_no_side_effect(),
+            Expr::BinaryOp(left, op, right) => {
+                *op != Assign && left.has_no_side_effect() && right.has_no_side_effect()
+            }
+            _ => false,
+        }
+    }
 }

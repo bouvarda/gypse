@@ -21,11 +21,11 @@ use crate::scope::Scope;
 use crate::types::{
     ANY_TYPE, CTOR_NAME, FLOAT_TYPE, INT_TYPE, MAIN_CLASS, PRIMITIVE_TYPES, UNIT_TYPE, VTABLE_NAME,
 };
-use crate::utils::{sizeof_class_object, sizeof_class_object_field};
+use crate::utils::sizeof_class_object;
 
 use common::{
     syscall_number, GP_REGISTER_COUNT, OBJECT_HEADER_SIZE, OPCODE_JE, OPCODE_JG, OPCODE_JGE,
-    OPCODE_JL, OPCODE_JLE, OPCODE_JNE, SYSCALL_SYSTEM_MALLOC,
+    OPCODE_JL, OPCODE_JLE, OPCODE_JNE, SYSCALL_SYSTEM_MALLOC, WORD_SIZE,
 };
 
 const THIS_VAR: &str = "this";
@@ -204,16 +204,12 @@ impl CodeGen<'_> {
         &mut self,
         var_name: &str,
         var_type: &str,
-        bytecode: &mut Bytecode,
         scope: &mut Scope,
     ) -> Operand {
-        let offset = scope.alloc_stack(4);
+        // the stack itself is reserved at the beginning of the method
+        let offset = scope.alloc_stack(WORD_SIZE as i16);
         let location = MemoryAtRegisterOffset(SB, offset);
         scope.declare_var(var_name, var_type, location.clone());
-        bytecode.emit(
-            Sub(RegisterValue(SP), ImmediateValue(4)),
-            Some(&*format!("alloc variable {var_name}")),
-        );
         location
     }
 
@@ -241,7 +237,7 @@ impl CodeGen<'_> {
                     let src_location = self
                         .gen_expr_as(expr, var_type, bytecode, scope)
                         .unwrap();
-                    let dst_location = self.gen_local_var_decl(var_name, var_type, bytecode, scope);
+                    let dst_location = self.gen_local_var_decl(var_name, var_type, scope);
                     self.gen_var_assign(src_location, dst_location.clone(), bytecode);
                 }
                 Statement::ExprStmt(expr) => {
@@ -251,14 +247,6 @@ impl CodeGen<'_> {
         }
         let result = self.gen_expr(&block.return_expr, false, bytecode, scope);
 
-        // unwind local variables
-        let allocated_size = scope.allocated_size();
-        if allocated_size > 0 {
-            bytecode.emit(
-                Add(RegisterValue(SP), ImmediateValue(allocated_size as i32)),
-                Some("unwind local variables"),
-            )
-        }
         scope.pop_scope(true);
         result
     }
@@ -271,7 +259,16 @@ impl CodeGen<'_> {
         bytecode: &mut Bytecode,
         scope: &mut Scope,
     ) {
-        let cond_location = self.gen_expr(condition, true, bytecode, scope).unwrap();
+        let cond_location = match self.gen_expr(condition, true, bytecode, scope).unwrap() {
+            BoolCondition(op_code) => BoolCondition(op_code),
+            value => {
+                // any other expression: true if not zero
+                let operand = RegisterValue(scope.alloc_virtual_register());
+                bytecode.emit(Mov(operand.clone(), value), None);
+                bytecode.emit(Cmp(operand, ImmediateValue(0)), None);
+                BoolCondition(OPCODE_JNE)
+            }
+        };
         if invert {
             match cond_location {
                 BoolCondition(OPCODE_JG) => bytecode.emit(Jle(label_if_true), None),
@@ -280,7 +277,6 @@ impl CodeGen<'_> {
                 BoolCondition(OPCODE_JLE) => bytecode.emit(Jg(label_if_true), None),
                 BoolCondition(OPCODE_JE) => bytecode.emit(Jne(label_if_true), None),
                 BoolCondition(OPCODE_JNE) => bytecode.emit(Je(label_if_true), None),
-                ImmediateValue(0) => bytecode.emit(Jmp(label_if_true), None),
                 _ => panic!("Unsupported condition"),
             }
         } else {
@@ -291,7 +287,6 @@ impl CodeGen<'_> {
                 BoolCondition(OPCODE_JLE) => bytecode.emit(Jle(label_if_true), None),
                 BoolCondition(OPCODE_JE) => bytecode.emit(Je(label_if_true), None),
                 BoolCondition(OPCODE_JNE) => bytecode.emit(Jne(label_if_true), None),
-                ImmediateValue(1) => bytecode.emit(Jmp(label_if_true), None),
                 _ => panic!("Unsupported condition"),
             }
         }
@@ -578,7 +573,7 @@ impl CodeGen<'_> {
                 let inference = Inference::new(self.program, scope);
                 let receiver_type = inference.infer_static_type(receiver);
                 let receiver_class = self.program.find_class(receiver_type.as_str());
-                match scope.lookup_layout_index(receiver_class, var_name) {
+                match receiver_class.find_field_offset(var_name, self.program) {
                     Some(index) => {
                         let reg = scope.alloc_virtual_register();
                         bytecode.emit(
@@ -623,7 +618,13 @@ impl CodeGen<'_> {
                 scope,
             )),
             Expr::BinaryOp(left_expr, operator, right_expr) => {
-                let left_location = self.gen_expr(left_expr, false, bytecode, scope).unwrap();
+                let mut left_location = self.gen_expr(left_expr, false, bytecode, scope).unwrap();
+                if left_location.is_memory_access() && !right_expr.has_no_side_effect() {
+                    // the right expression may modify the left variable: read it before
+                    let copy = RegisterValue(scope.alloc_virtual_register());
+                    bytecode.emit(Mov(copy.clone(), left_location), None);
+                    left_location = copy;
+                }
                 let right_location = self.gen_expr(right_expr, false, bytecode, scope).unwrap();
 
                 if operator.is_arithmetic() {
@@ -800,17 +801,24 @@ impl CodeGen<'_> {
                             panic!("Cannot match on primitive type {class_type}");
                         }
                         MatchPattern::TypePattern(_, class_type) => {
-                            bytecode.emit(
-                                Cmp(
-                                    MemoryAtRegister(cond_reg.clone()),
-                                    DataAddress(Scope::gen_class_label(
-                                        class_type.as_str(),
-                                        VTABLE_NAME,
-                                    )),
-                                ),
-                                Some(format!("check match {class_type}").as_str()),
-                            );
-                            bytecode.emit(Je(case_label), None);
+                            // match the class itself and all its child classes
+                            for class in &self.program.classes {
+                                if !class.is_subclass_of(class_type, self.program) {
+                                    continue;
+                                }
+                                let class_name = class.class_type.as_str();
+                                bytecode.emit(
+                                    Cmp(
+                                        MemoryAtRegister(cond_reg.clone()),
+                                        DataAddress(Scope::gen_class_label(
+                                            class_name,
+                                            VTABLE_NAME,
+                                        )),
+                                    ),
+                                    Some(format!("check match {class_name}").as_str()),
+                                );
+                                bytecode.emit(Je(case_label.clone()), None);
+                            }
                         }
                     }
                 }
@@ -927,9 +935,10 @@ impl CodeGen<'_> {
         }
         bytecode.flush_instr();
         bytecode.expand(scope);
+        let locals_size = scope.locals_size();
         scope.pop_scope(false);
 
-        LinearScanAllocator::new(GP_REGISTER_COUNT).allocate(bytecode)
+        LinearScanAllocator::new(GP_REGISTER_COUNT).allocate(bytecode, locals_size)
     }
 
     fn gen_class(&mut self, class: &Class, bytecode: &mut Bytecode, scope: &mut Scope) {
@@ -937,14 +946,13 @@ impl CodeGen<'_> {
         scope.set_class(class.class_type.as_str());
         scope.push_scope();
         let mut offset: u16 = OBJECT_HEADER_SIZE; // skip object header
-        for field in &class.fields {
-            let field_size = sizeof_class_object_field(&field.field_type) as u16;
+        for field in class.all_fields(self.program) {
             scope.declare_var(
                 field.name.as_str(),
                 &field.field_type,
                 ThisFieldOffset(offset),
             );
-            offset += field_size;
+            offset += WORD_SIZE;
         }
         let super_class_name = match &class.extends {
             Some(parent) => parent.clone(),

@@ -166,6 +166,31 @@ mod tests {
     }
 
     #[test]
+    fn test_inherited_fields() {
+        compile_and_run("inherited_fields")
+    }
+
+    #[test]
+    fn test_blocks() {
+        compile_and_run("blocks")
+    }
+
+    #[test]
+    fn test_match_inheritance() {
+        compile_and_run("match_inheritance")
+    }
+
+    #[test]
+    fn test_conditions() {
+        compile_and_run("conditions")
+    }
+
+    #[test]
+    fn test_strings_syntax() {
+        compile_and_run("strings_syntax")
+    }
+
+    #[test]
     fn test_input() {
         compile_and_run_with_input("input", "Zoé\r\n\nlast line")
     }

@@ -1,0 +1,6 @@
+square 4
+square 1
+shape
+shape
+other
+null

@@ -29,6 +29,10 @@ Binary operators are left-associative, except `=`. Unlike C, bitwise operators b
 
 An Int is automatically converted when it is mixed with a Float, or used where a Float is expected.
 
+A child class inherits the fields of its parent. If it declares a field with the same name, both share the same value.
+
+String literals support the escape sequences `\n`, `\t`, `\r`, `\"` and `\\`.
+
 There are different types available:
 - Primitive types (4-bytes words): Int, Bool
 - Standard lib types that rely on syscalls: Any, String, Array

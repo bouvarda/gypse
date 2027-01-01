@@ -1,0 +1,39 @@
+class A(var x: Int) {
+    var twice: Int = x * 2;
+    def get_x(): Int = x;
+}
+// the arguments of the parent constructor can use the ones of the child
+class B(var y: Int) extends A(y + 1) {
+    var z: Int = 30;
+    def sum(): Int = x + y + z;
+}
+class C(var w: Int, var x: Int) extends B(w) {
+    def set_x(value: Int): Unit = { x = value; };
+}
+
+class Main() {
+    def print(i: Int): Unit = {
+        out_int(i);
+        out_nl();
+    };
+    {
+        var b: B = new B(10);
+        var a: A = b;
+        print(a.x);
+        print(a.get_x());
+        print(a.twice);
+        print(b.x);
+        print(b.y);
+        print(b.z);
+        print(b.sum());
+
+        // "x" is declared again: it is the same field as in the parent
+        var c: C = new C(5, 100);
+        print(c.get_x());
+        c.set_x(200);
+        print(c.get_x());
+        print(c.twice);
+        print(c.y);
+        print(c.w);
+    };
+}

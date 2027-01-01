@@ -4,8 +4,7 @@
 //! Every virtual register gets a single location for the whole method, either a physical register
 //! or a stack slot, so the location does not depend on the path taken at runtime (loops, branches).
 //!
-//! The allocator also owns a fixed area of the stack frame, located between the return pointer and
-//! the local variables:
+//! The stack frame has a fixed size, it is reserved at the beginning of the method:
 //!
 //!   SB - 4              return pointer
 //!   SB - 8 ...          callee-saved registers, then spill slots
@@ -22,13 +21,12 @@ use crate::bytecode::Operand::{
 };
 use crate::bytecode::Register::{Virtual, GP, SB, SP};
 use crate::bytecode::{Bytecode, Label, OpCode, Operand, Register};
+use crate::scope::FIRST_LOCAL_ADDR;
 use std::collections::{BTreeSet, HashMap};
 
 /// Registers never allocated, used to load a spilled pointer before dereferencing it.
 /// An instruction has at most two operands, so two are enough.
 const SCRATCH_COUNT: usize = 2;
-/// First free stack slot of a frame, relative to SB (just below the return pointer)
-const FRAME_START: i16 = -8;
 
 #[derive(PartialEq, Debug, Clone, Copy)]
 enum Location {
@@ -189,7 +187,7 @@ impl LinearScanAllocator {
     }
 
     fn saved_reg_offset(&self, index: usize) -> i16 {
-        FRAME_START - 4 * index as i16
+        FIRST_LOCAL_ADDR - 4 * index as i16
     }
 
     fn spill_offset(&self, slot: usize) -> i16 {
@@ -228,7 +226,7 @@ impl LinearScanAllocator {
                 Location::Spill(slot) => MemoryAtRegisterOffset(SB, self.spill_offset(slot)),
             },
             // local variable: shift it below the area reserved by the allocator
-            MemoryAtRegisterOffset(SB, offset) if *offset <= FRAME_START => {
+            MemoryAtRegisterOffset(SB, offset) if *offset <= FIRST_LOCAL_ADDR => {
                 MemoryAtRegisterOffset(SB, *offset - self.reserved_size())
             }
             MemoryAtRegister(r) => MemoryAtRegister(self.resolve_pointer(r, scratch, out)),
@@ -248,8 +246,8 @@ impl LinearScanAllocator {
         }
     }
 
-    /// Allocate the registers of a single method
-    pub fn allocate(mut self, mut bytecode: Bytecode) -> Bytecode {
+    /// Allocate the registers of a single method, given the size of its local variables
+    pub fn allocate(mut self, mut bytecode: Bytecode, locals_size: i16) -> Bytecode {
         let intervals = Self::live_intervals(&mut bytecode);
         self.assign_locations(intervals);
 
@@ -258,7 +256,7 @@ impl LinearScanAllocator {
         if !returns {
             self.saved_regs.clear();
         }
-        let reserved_size = self.reserved_size() as i32;
+        let frame_size = (self.reserved_size() + locals_size) as i32;
 
         let mut out = Bytecode::new();
         out.data = bytecode.data;
@@ -266,10 +264,10 @@ impl LinearScanAllocator {
             if let Some(label) = instr.label.take() {
                 out.set_label_next(label);
             }
-            if idx == 0 && reserved_size > 0 {
+            if idx == 0 && frame_size > 0 {
                 out.emit(
-                    Sub(RegisterValue(SP), ImmediateValue(reserved_size)),
-                    Some("reserve registers area"),
+                    Sub(RegisterValue(SP), ImmediateValue(frame_size)),
+                    Some("reserve stack frame"),
                 );
                 for (i, r) in self.saved_regs.iter().enumerate() {
                     out.emit(
@@ -281,7 +279,7 @@ impl LinearScanAllocator {
                     );
                 }
             }
-            if instr.op_code == Ret && reserved_size > 0 {
+            if instr.op_code == Ret && frame_size > 0 {
                 for (i, r) in self.saved_regs.iter().enumerate() {
                     out.emit(
                         Mov(
@@ -292,8 +290,8 @@ impl LinearScanAllocator {
                     );
                 }
                 out.emit(
-                    Add(RegisterValue(SP), ImmediateValue(reserved_size)),
-                    Some("release registers area"),
+                    Add(RegisterValue(SP), ImmediateValue(frame_size)),
+                    Some("release stack frame"),
                 );
             }
             for (i, operand) in operands_mut(&mut instr.op_code).into_iter().enumerate() {
@@ -315,7 +313,7 @@ mod tests {
 
     fn allocate(bytecode: Bytecode, max_phys_registers: usize) -> String {
         LinearScanAllocator::new(max_phys_registers)
-            .allocate(bytecode)
+            .allocate(bytecode, 4)
             .print_text_assembly("test")
             .lines()
             .skip(3)
@@ -353,7 +351,7 @@ mod tests {
             allocate(bytecode, 3),
             "\
 f:
-sub sp, 8
+sub sp, 12
 mov [sb - 8], r0
 mov [sb - 12], 1
 mov r0, 2
@@ -362,7 +360,7 @@ mov [sb + 4], r0
 mov r1, [sb - 12]
 mov [r1], 3
 mov r0, [sb - 8]
-add sp, 8
+add sp, 12
 ret"
         );
     }

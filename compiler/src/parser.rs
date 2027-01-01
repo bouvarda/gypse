@@ -19,7 +19,7 @@ use std::{fs, vec};
 pub struct Parser {
     filename: Option<String>,
     buf: String,
-    pos: usize,
+    pos: usize, // in bytes, always at the beginning of a character
     line: usize,
 }
 
@@ -55,9 +55,9 @@ impl Parser {
     }
 
     fn char_at(&self, index: usize) -> char {
-        self.buf
+        self.buf[index..]
             .chars()
-            .nth(index)
+            .next()
             .expect(&*self.fmt_error("Premature end of file"))
     }
 
@@ -67,10 +67,12 @@ impl Parser {
 
     fn read_eol(&mut self) {
         while self.pos < self.buf.len() && self.char_at(self.pos) != '\n' {
-            self.pos += 1;
+            self.pos += self.char_at(self.pos).len_utf8();
         }
-        self.pos += 1;
-        self.line += 1;
+        if self.pos < self.buf.len() {
+            self.pos += 1;
+            self.line += 1;
+        }
     }
 
     fn read_space(&mut self) {
@@ -123,19 +125,14 @@ impl Parser {
     fn read_word(&mut self) -> &str {
         self.read_space();
         let start = self.pos;
-        while self.pos < self.buf.len()
-            && (self.char_at(self.pos).is_alphabetic() || self.char_at(self.pos) == '_')
-        {
-            self.pos += 1
-        }
-        if start == self.pos {
-            return "";
-        }
-        while self.pos < self.buf.len() && self.char_at(self.pos).is_alphanumeric() {
-            self.pos += 1
-        }
-        if self.pos > 0 && self.pos > self.buf.len() {
-            self.pos = self.buf.len();
+        while self.pos < self.buf.len() {
+            let c = self.char_at(self.pos);
+            // digits are allowed everywhere except at the beginning
+            if c.is_alphabetic() || c == '_' || (c.is_numeric() && self.pos > start) {
+                self.pos += c.len_utf8();
+            } else {
+                break;
+            }
         }
         &self.buf[start..self.pos]
     }
@@ -162,7 +159,7 @@ impl Parser {
     fn read_integer(&mut self) -> Option<i32> {
         self.read_space();
         let start = self.pos;
-        while self.pos < self.buf.len() && self.char_at(self.pos).is_numeric() {
+        while self.pos < self.buf.len() && self.char_at(self.pos).is_ascii_digit() {
             self.pos += 1
         }
         if self.pos - start > 0 {
@@ -177,17 +174,36 @@ impl Parser {
             let mut result = String::new();
             while self.pos < self.buf.len() {
                 let c = self.char_at(self.pos);
-                if c != '"' {
-                    result.push(c);
-                    self.pos += 1;
-                } else {
+                if c == '"' {
                     break;
+                }
+                self.pos += c.len_utf8();
+                if c == '\\' {
+                    result.push(self.read_escaped_char());
+                } else {
+                    if c == '\n' {
+                        self.line += 1;
+                    }
+                    result.push(c);
                 }
             }
             self.read_mandatory_char('"');
             Some(result)
         } else {
             None
+        }
+    }
+
+    // read the character after a backslash
+    fn read_escaped_char(&mut self) -> char {
+        let c = self.char_at(self.pos);
+        self.pos += c.len_utf8();
+        match c {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            '"' | '\\' => c,
+            _ => panic!("{}", self.fmt_error(&format!("Unknown escape sequence '\\{c}'"))),
         }
     }
 
@@ -754,6 +770,9 @@ fn test_read_word() {
     assert_eq!(Parser::new_from_str("").read_word(), "");
     assert_eq!(Parser::new_from_str("good123").read_word(), "good123");
     assert_eq!(Parser::new_from_str("123bad").read_word(), "");
+    assert_eq!(Parser::new_from_str("a1_b2c = 3").read_word(), "a1_b2c");
+    assert_eq!(Parser::new_from_str("_a").read_word(), "_a");
+    assert_eq!(Parser::new_from_str("// é à\n été+1").read_word(), "été");
     assert_eq!(Parser::new_from_str("{word}").read_word(), "");
     assert_eq!(
         Parser::new_from_str("  \t class A() { }").read_word(),
@@ -784,6 +803,10 @@ fn test_read_string() {
     assert_eq!(
         Parser::new_from_str("\"\"").read_string(),
         Some("".to_string())
+    );
+    assert_eq!(
+        Parser::new_from_str(r#""a\nb\t\"c\" \\n""#).read_string(),
+        Some("a\nb\t\"c\" \\n".to_string())
     );
 }
 
@@ -857,11 +880,18 @@ fn test_read_class() {
                 return_type: "A".to_string(),
                 body: BlockRef(Block {
                     stmts: vec![
-                        ExprStmt(MethodCall(
-                            Box::from(Super),
-                            "__init__".to_string(),
-                            Box::from(vec![VarRef("a".to_string())])
-                        )),
+                        ExprStmt(BlockRef(Block {
+                            stmts: vec![VarDeclStmt(
+                                "a".to_string(),
+                                "Int".to_string(),
+                                VarRef("_a".to_string())
+                            )],
+                            return_expr: Box::from(MethodCall(
+                                Box::from(Super),
+                                "__init__".to_string(),
+                                Box::from(vec![VarRef("a".to_string())])
+                            ))
+                        })),
                         ExprStmt(BinaryOp(
                             Box::from(VarAccess(Box::from(This), "a".to_string())),
                             Assign,

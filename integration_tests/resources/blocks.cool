@@ -1,0 +1,37 @@
+class Main() {
+    var counter: Int = 1;
+
+    def print(i: Int): Unit = {
+        out_int(i);
+        out_nl();
+    };
+    def add(a: Int, b: Int): Int = a + b;
+    def next(): Int = {
+        counter = counter + 1;
+        counter
+    };
+    {
+        // the value of a block is one of its local variables
+        var before: Int = 1;
+        print({ var t: Int = 3; t } + { var u: Int = 4; u });
+        print(add({ var t: Int = 3; t }, { var u: Int = 4; u }));
+        print(before);
+
+        // local variables inside the arguments of nested calls
+        print(add(add(1, { var t: Int = 10; var u: Int = 20; t + u }), { var v: Int = 100; v }));
+        print(before);
+
+        // the left operand is read before the right one is evaluated
+        print(counter + next());
+        print(before - { before = 5; before });
+
+        // variables of a block are initialized again at each iteration
+        var i: Int = 0;
+        while (i < 2) {
+            var t: Int = 0;
+            t = t + 1;
+            print(t);
+            i = i + 1;
+        };
+    };
+}

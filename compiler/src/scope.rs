@@ -1,12 +1,14 @@
 //!
 //! Compilation scope type definitions and helpers
 //!
-use crate::ast::Class;
 use crate::bytecode::Register;
 use crate::bytecode::Register::Virtual;
 use crate::bytecode::{Label, Operand};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+
+/// Address of the first local variable, relative to SB (just below the return pointer)
+pub const FIRST_LOCAL_ADDR: i16 = -8;
 
 #[derive(PartialEq, Debug, Clone)]
 pub struct ScopeVar {
@@ -18,7 +20,6 @@ pub struct ScopeVar {
 struct ScopeFrame {
     vars: HashMap<String, ScopeVar>,
     next_stack_addr: i16,
-    allocated_size: i16,
     virtual_register_counter: usize,
 }
 
@@ -39,12 +40,7 @@ impl ScopeFrame {
     pub fn alloc_stack(&mut self, size: i16) -> i16 {
         let result = self.next_stack_addr;
         self.next_stack_addr -= size;
-        self.allocated_size += size;
         result
-    }
-
-    pub fn allocated_size(&self) -> i16 {
-        self.allocated_size
     }
 
     pub fn alloc_virtual_register(&mut self) -> Register {
@@ -85,17 +81,14 @@ impl Scope {
                 ScopeFrame {
                     vars: HashMap::new(),
                     next_stack_addr: parent_frame.next_stack_addr,
-                    allocated_size: 0,
                     virtual_register_counter: parent_frame.virtual_register_counter,
                 }
             }
             None => {
                 // root frame
-                let next_stack_addr = -8; // the 4 first bytes are taken by the IP return ptr
                 ScopeFrame {
                     vars: HashMap::new(),
-                    next_stack_addr,
-                    allocated_size: 0,
+                    next_stack_addr: FIRST_LOCAL_ADDR,
                     virtual_register_counter: 1,
                 }
             }
@@ -117,8 +110,11 @@ impl Scope {
         self.current_frame().map(|f| f.alloc_stack(size)).unwrap()
     }
 
-    pub fn allocated_size(&mut self) -> i16 {
-        self.current_frame().map(|f| f.allocated_size()).unwrap()
+    /// Stack size used by all the local variables allocated so far in the method
+    pub fn locals_size(&mut self) -> i16 {
+        self.current_frame()
+            .map(|f| FIRST_LOCAL_ADDR - f.next_stack_addr)
+            .unwrap()
     }
 
     pub fn gen_label(&mut self, name: &str) -> Label {
@@ -139,16 +135,13 @@ impl Scope {
         label
     }
 
-    pub fn pop_scope(&mut self, preserve_virtual_counter: bool) {
-        let mut counter: Option<usize> = None;
-        if preserve_virtual_counter && !self.frames.is_empty() {
-            let frame = self.current_frame().unwrap();
-            counter = Some(frame.virtual_register_counter);
-        }
-        self.frames.pop().expect("Cannot pop empty scope");
-        if counter.is_some() && !self.frames.is_empty() {
-            let frame = self.current_frame().unwrap();
-            frame.virtual_register_counter = counter.unwrap();
+    /// Leave the scope. Inside a method its registers and stack slots must be preserved: they are
+    /// never reused, because a value returned by a block may still refer to them.
+    pub fn pop_scope(&mut self, preserve_allocations: bool) {
+        let popped = self.frames.pop().expect("Cannot pop empty scope");
+        if let (true, Some(frame)) = (preserve_allocations, self.current_frame()) {
+            frame.virtual_register_counter = popped.virtual_register_counter;
+            frame.next_stack_addr = popped.next_stack_addr;
         }
     }
 
@@ -159,10 +152,6 @@ impl Scope {
             }
         }
         None
-    }
-
-    pub fn lookup_layout_index(&self, class: &Class, attribute_name: &str) -> Option<i16> {
-        class.find_field_index(attribute_name)
     }
 
     fn current_frame(&mut self) -> Option<&mut ScopeFrame> {

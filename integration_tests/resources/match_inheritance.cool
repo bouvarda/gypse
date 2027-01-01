@@ -1,0 +1,28 @@
+class Shape() {}
+class Square(var size: Int) extends Shape() {}
+class SmallSquare() extends Square(1) {}
+class Circle() extends Shape() {}
+class Other() {}
+
+class Main() {
+    def print(obj: Any): Unit = {
+        obj match {
+            case null => out_string("null")
+            case s: Square => {
+                out_string("square ");
+                out_int(s.size);
+            }
+            case s: Shape => out_string("shape")
+            case o: Any => out_string("other")
+        };
+        out_nl();
+    };
+    {
+        print(new Square(4));
+        print(new SmallSquare());
+        print(new Circle());
+        print(new Shape());
+        print(new Other());
+        print(null);
+    };
+}

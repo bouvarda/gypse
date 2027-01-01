@@ -1,0 +1,24 @@
+class Flags(var on: Bool, var off: Bool) {}
+
+class Main() {
+    def print(s: String): Unit = {
+        out_string(s);
+        out_nl();
+    };
+    {
+        var flags: Flags = new Flags(true, false);
+        if (true) { print("1"); };
+        if (false) { print("WRONG"); };
+        if (flags.on) { print("2"); };
+        if (flags.off) { print("WRONG"); };
+        if (!flags.off) { print("3"); };
+        if (flags.off) { print("WRONG"); } else { print("4"); };
+        if (flags.on && !flags.off) { print("5"); };
+        if ({ var b: Bool = flags.on; b }) { print("6"); };
+        while (flags.on) {
+            print("7");
+            flags.on = false;
+        };
+        while (false) { print("WRONG"); };
+    };
+}
